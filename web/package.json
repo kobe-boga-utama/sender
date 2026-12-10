@@ -1,0 +1,17 @@
+{
+  "name": "sender-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@scalar/api-reference": "^1.88.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "svelte": "^5.60.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.2"
+  }
+}

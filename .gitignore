@@ -1,0 +1,12 @@
+bin/
+data/
+.env
+web/node_modules/
+web/dist/*
+!web/dist/index.html
+docker-compose.override.yml
+sessions/
+media/
+.codegraph/
+deploy/htpasswd
+.claude/settings.local.json

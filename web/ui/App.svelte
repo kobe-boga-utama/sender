@@ -1,0 +1,97 @@
+<script>
+  import { api } from './api.js'
+  import Icon from './Icon.svelte'
+  import ThemeToggle from './ThemeToggle.svelte'
+  import Login from './Login.svelte'
+  import List from './List.svelte'
+  import Dashboard from './Dashboard.svelte'
+  import ApiKeys from './ApiKeys.svelte'
+  import TemplateList from './TemplateList.svelte'
+  import TemplateEditor from './TemplateEditor.svelte'
+  import Compose from './Compose.svelte'
+  import Detail from './Detail.svelte'
+  import Dialog from './Dialog.svelte'
+
+  let user = $state(null)
+  let ready = $state(false)
+  let route = $state(parse())
+
+  function parse() {
+    const [h, qs = ''] = (location.hash.replace(/^#/, '') || '/').split('?')
+    const [, a, b] = h.split('/')
+    if (a === 'new') return { page: 'new', tpl: new URLSearchParams(qs).get('tpl') ?? '' }
+    if (a === 'templates') return b ? { page: 'template', id: b, starter: new URLSearchParams(qs).get('starter') ?? '' } : { page: 'templates' }
+    if (a === 'm' && b) return { page: 'detail', id: b }
+    if (a === 'history') return { page: 'list' }
+    if (a === 'keys') return { page: 'keys' }
+    return { page: 'home' }
+  }
+
+  window.addEventListener('hashchange', () => {
+    route = parse()
+    window.scrollTo(0, 0)
+  })
+
+  api('/api/ui/me')
+    .then((u) => (user = u.user))
+    .catch(() => {})
+    .finally(() => (ready = true))
+
+  async function logout() {
+    await api('/api/ui/logout', { method: 'POST' })
+    user = null
+  }
+
+  const nav = (active) =>
+    `rounded-lg px-2.5 py-1 text-sm font-medium transition ${active ? 'bg-surface-2 text-ink' : 'text-ink-2 hover:text-ink'}`
+</script>
+
+{#if !ready}
+  <div class="grid min-h-screen place-items-center text-sm text-ink-3">Memuat…</div>
+{:else if !user}
+  <Login onlogin={() => location.reload()} />
+{:else}
+  <header class="sticky top-0 z-10 border-b border-line bg-surface/80 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5">
+      <a href="#/" class="mr-2 flex items-center gap-2.5">
+        <span class="grid size-7 place-items-center rounded-lg bg-brand text-brand-ink shadow-sm"><Icon name="send" size={16} /></span>
+        <span class="text-[15px] font-semibold tracking-tight">Sender</span>
+      </a>
+      <nav class="flex items-center gap-1">
+        <a href="#/" class={nav(route.page === 'home')}>Layanan</a>
+        <a href="#/history" class={nav(route.page === 'list' || route.page === 'detail')}>Riwayat</a>
+        <a href="#/templates" class={nav(route.page === 'templates' || route.page === 'template')}>Template</a>
+        <a href="#/keys" class={nav(route.page === 'keys')}>API Key</a>
+        <a href="/docs/" target="_blank" rel="noopener" class={nav(false)}>API Docs</a>
+      </nav>
+      <div class="ml-auto flex items-center gap-2">
+        <a href="#/new" class="btn btn-primary"><Icon name="plus" size={15} />Buat broadcast</a>
+        <ThemeToggle />
+        <div class="flex items-center gap-2 border-l border-line pl-3">
+          <span class="grid size-7 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand uppercase" title={user}>{user[0]}</span>
+          <button onclick={logout} class="btn btn-ghost px-2 py-1.5" title="Keluar" aria-label="Keluar"><Icon name="logout" size={15} /></button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-4 py-4">
+    {#if route.page === 'new'}
+      {#key route.tpl}<Compose tpl={route.tpl} />{/key}
+    {:else if route.page === 'templates'}
+      <TemplateList />
+    {:else if route.page === 'template'}
+      {#key route.id + route.starter}<TemplateEditor id={route.id} starter={route.starter} />{/key}
+    {:else if route.page === 'detail'}
+      {#key route.id}<Detail id={route.id} />{/key}
+    {:else if route.page === 'keys'}
+      <ApiKeys />
+    {:else if route.page === 'list'}
+      <List />
+    {:else}
+      <Dashboard />
+    {/if}
+  </main>
+{/if}
+
+<Dialog />

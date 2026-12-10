@@ -1,0 +1,90 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    
+x-deploy: &deploy
+  resources:
+    reservations:
+      memory: 128M
+    limits:
+      cpus: '1.0'
+      memory: 1GB
+
+services:
+  nginx:
+    container_name: sender-nginx
+    image: nginx:alpine
+    ports: ["${NGINX_PORT:-3035}:80"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro"]
+    environment:
+      TZ: Asia/Jakarta
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    depends_on: [producer]
+    restart: always
+    networks: [main-network]
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
+  producer:
+    container_name: sender-producer
+    build: .
+    command: ["producer"]
+    env_file: .env
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_URL: http://waha:3000
+      SENDER_ADDR: :8080
+    volumes: ["sender-data:/data"]
+    restart: always
+    networks: [main-network]
+    logging: *logging
+    deploy: *deploy
+
+  worker:
+    container_name: sender-worker
+    build: .
+    command: ["worker"]
+    env_file: .env
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_URL: http://waha:3000
+      FILE_BASE_URL: http://producer:8080
+    volumes: ["sender-data:/data"]
+    restart: always
+    networks: [main-network]
+    logging: *logging
+    deploy: *deploy
+
+  waha:
+    platform: linux/amd64
+    container_name: sender-waha
+    image: devlikeapro/waha:latest
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WHATSAPP_HOOK_URL: http://producer:8080/webhooks/waha
+      WHATSAPP_HOOK_EVENTS: message.ack,message
+      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_WEBHOOK_SECRET}
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+    volumes:
+      - ./sessions:/app/.sessions
+      - ./media:/app/.media
+    restart: always
+    networks: [main-network]
+    logging: *logging
+    deploy: *deploy
+
+networks:
+  main-network:
+    external: true
+
+volumes:
+  sender-data:

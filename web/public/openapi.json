@@ -1,0 +1,2476 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Sender — Broadcast Notification API",
+    "version": "1.0.0",
+    "description": "API broadcast notifikasi ke kanal WhatsApp (WAHA) dan Email (SMTP).\n\nAlur: `POST /api/v1/messages` menerima broadcast dan langsung membalas `202` — pengiriman dilakukan asinkron oleh worker (antrean outbox, retry dengan backoff eksponensial, maks 5 percobaan). Pantau progres lewat `GET /api/v1/messages/{id}` dan `/deliveries`.\n\n**Autentikasi**: header `X-Api-Key`. Key dibuat dengan `sender apikey <nama>` (key pertama dicetak di log saat start).\n\n**Rate limit**: per API key (default 200 request/detik, `API_RATE_LIMIT`); jika terlampaui → `429` dengan header `Retry-After`.\n\n**Template**: `subject` dan `body` mendukung `{{variabel}}`. Variabel bawaan `{{nama}}` / `{{name}}` = `recipients[].name`; variabel lain dari `recipients[].vars`. Pada email `format: html`, nilai variabel di-escape.\n\n**Nomor WA**: dinormalisasi ke E.164 tanpa `+` — `08…` → `628…`, `+62…`/`0062…` → `62…`.\n\nSemua timestamp UTC ISO-8601 (`2006-01-02T15:04:05.000Z`); semua id berupa UUID v4."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:10000",
+      "description": "Docker stack (nginx)"
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Binary lokal (make run)"
+    }
+  ],
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Messages",
+      "description": "Membuat dan memantau broadcast"
+    },
+    {
+      "name": "Templates",
+      "description": "Template broadcast tersimpan (WhatsApp + Email)"
+    },
+    {
+      "name": "Files",
+      "description": "Lampiran broadcast. Unggah file dulu (`POST /api/v1/files`), lalu kirim id-nya di `attachments` saat membuat broadcast.\n\n**WhatsApp:** teks pesan menjadi caption file pertama (bila > 1024 karakter, teks dikirim terpisah lebih dulu). Foto JPG/PNG ≤ 16 MB tampil sebagai gambar; file lain sebagai dokumen. File di atas `WA_MAX_FILE_MB` dikirim sebagai **link unduhan** di isi pesan (`WA_FILE_AS_LINK`, berlaku `FILE_LINK_DAYS` hari). Bila WAHA tidak menyelesaikan pengiriman file dalam batas waktu, delivery ditandai gagal tanpa retry otomatis (mencegah file dobel).\n\n**Email:** file dilampirkan (multipart/mixed). Total lampiran per email dibatasi `EMAIL_MAX_ATTACH_MB` (default 18 MB, karena base64 menambah ±33% dan Gmail menolak > 25 MB).\n\nFile yang tidak dipakai broadcast dihapus otomatis setelah `FILE_TTL_HOURS` (default 24 jam)."
+    },
+    {
+      "name": "Deliveries",
+      "description": "Pengiriman per penerima per kanal"
+    },
+    {
+      "name": "System",
+      "description": "Health check dan unsubscribe publik"
+    }
+  ],
+  "paths": {
+    "/api/v1/messages": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "createMessage",
+        "summary": "Buat broadcast",
+        "description": "Memvalidasi semua penerima lalu mengantrekan satu delivery per penerima per kanal. Penerima tanpa alamat untuk suatu kanal, atau yang sudah opt-out, dicatat sebagai `skipped`. Jika ada satu saja penerima tidak valid, seluruh request ditolak (`400`) dengan daftar error per indeks.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Disarankan. Request ulang dengan key dan body yang sama mengembalikan broadcast yang sama (tanpa kirim ganda). Key sama dengan body berbeda → `409`.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "example": "order-12345-reminder"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMessageRequest"
+              },
+              "examples": {
+                "wa_email": {
+                  "summary": "WA + Email dengan variabel",
+                  "value": {
+                    "channels": [
+                      "wa",
+                      "email"
+                    ],
+                    "subject": "Tagihan {{bulan}}",
+                    "body": "Halo {{nama}}, tagihan {{bulan}} sebesar {{total}} jatuh tempo besok.",
+                    "recipients": [
+                      {
+                        "name": "Budi",
+                        "phone": "081234567890",
+                        "email": "budi@example.com",
+                        "vars": {
+                          "bulan": "Desember",
+                          "total": "Rp150.000"
+                        }
+                      },
+                      {
+                        "name": "Sari",
+                        "phone": "+6281298765432",
+                        "vars": {
+                          "bulan": "Desember",
+                          "total": "Rp90.000"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "scheduled_html": {
+                  "summary": "Email HTML terjadwal",
+                  "value": {
+                    "channels": [
+                      "email"
+                    ],
+                    "subject": "Info maintenance",
+                    "format": "html",
+                    "body": "<p>Halo <b>{{nama}}</b>, sistem maintenance pukul 22:00.</p>",
+                    "scheduled_at": "2026-12-31T14:00:00+07:00",
+                    "recipients": [
+                      {
+                        "name": "Andi",
+                        "email": "andi@example.com"
+                      }
+                    ]
+                  }
+                },
+                "template": {
+                  "summary": "Memakai template tersimpan",
+                  "value": {
+                    "template_id": "pesanan-dikirim",
+                    "channels": [
+                      "wa",
+                      "email"
+                    ],
+                    "recipients": [
+                      {
+                        "name": "Budi",
+                        "phone": "081234567890",
+                        "email": "budi@example.com",
+                        "vars": {
+                          "order": "INV-001"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "wa_body": {
+                  "summary": "Email HTML + isi khusus WA",
+                  "value": {
+                    "channels": [
+                      "wa",
+                      "email"
+                    ],
+                    "subject": "Promo {{bulan}}",
+                    "format": "html",
+                    "body": "<h2>Promo {{bulan}}</h2><p>Halo <b>{{nama}}</b>, diskon 20%. <a href=\"https://contoh.id/promo\">Lihat promo</a></p>",
+                    "wa_body": "Halo *{{nama}}* 👋 diskon 20% bulan {{bulan}}: https://contoh.id/promo",
+                    "recipients": [
+                      {
+                        "name": "Budi",
+                        "phone": "081234567890",
+                        "email": "budi@example.com",
+                        "vars": {
+                          "bulan": "Desember"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "attachments": {
+                  "summary": "Dengan lampiran file",
+                  "value": {
+                    "channels": [
+                      "wa",
+                      "email"
+                    ],
+                    "subject": "Laporan bulanan {{bulan}}",
+                    "body": "Halo {{nama}}, terlampir laporan bulan {{bulan}}.",
+                    "attachments": [
+                      "01JF3Z8Q0K6W2N4V7R9T1B5C8D"
+                    ],
+                    "recipients": [
+                      {
+                        "name": "Budi",
+                        "phone": "081234567890",
+                        "email": "budi@example.com",
+                        "vars": {
+                          "bulan": "Desember"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima dan diantrekan (atau hasil request idempoten sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateMessageResponse"
+                },
+                "example": {
+                  "message_id": "01JF3Z8Q7K2M4N6P8R0T2V4X6Y",
+                  "status": "processing",
+                  "deliveries": {
+                    "wa": 2,
+                    "email": 1,
+                    "skipped": 1
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "JSON tidak valid atau validasi gagal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                "example": {
+                  "error": "validasi gagal",
+                  "details": [
+                    {
+                      "index": -1,
+                      "field": "subject",
+                      "error": "subject wajib untuk channel email"
+                    },
+                    {
+                      "index": 1,
+                      "field": "phone",
+                      "error": "bukan nomor E.164 yang valid"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Idempotency-Key sudah dipakai dengan isi request berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Jumlah penerima melebihi batas (`MAX_RECIPIENTS`, default 10000).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "penerima melebihi batas per request",
+                  "details": {
+                    "max": 10000
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "listMessages",
+        "summary": "Riwayat broadcast (paginasi + filter)",
+        "description": "25 per halaman (default). Filter `status` (boleh beberapa, dipisah koma) dan rentang waktu dibuat `from`/`to`. `status_counts` berisi jumlah per status dalam rentang waktu yang sama (untuk chip filter). Broadcast yang sudah selesai dan lebih tua dari `MESSAGE_TTL_DAYS` (default 7 hari) dihapus otomatis oleh worker retensi.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 25,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "completed,partial"
+            },
+            "description": "Satu/lebih (koma): scheduled, processing, completed, partial, cancelled"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "2026-12-01"
+            },
+            "description": "Dibuat sejak (RFC3339 atau YYYY-MM-DD, inklusif)"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "2026-12-10"
+            },
+            "description": "Dibuat sebelum (RFC3339, eksklusif) atau tanggal YYYY-MM-DD (sampai akhir hari itu)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "jumlah sesuai filter"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "status_counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "example": {
+                        "completed": 40,
+                        "partial": 2,
+                        "processing": 1
+                      }
+                    },
+                    "retention_days": {
+                      "type": "integer",
+                      "description": "MESSAGE_TTL_DAYS (0 = tanpa batas)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "400": {
+            "description": "Parameter tidak valid (status tidak dikenal / format waktu / to ≤ from)"
+          }
+        }
+      }
+    },
+    "/api/v1/messages/{id}": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "getMessage",
+        "summary": "Detail broadcast",
+        "description": "Termasuk `counts`: rekap jumlah delivery per kanal per status.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/deliveries": {
+      "get": {
+        "tags": [
+          "Deliveries"
+        ],
+        "operationId": "listDeliveries",
+        "summary": "Daftar delivery sebuah broadcast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DeliveryStatus"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "total"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Delivery"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "cancelMessage",
+        "summary": "Batalkan broadcast",
+        "description": "Membatalkan semua delivery yang masih `queued` (termasuk broadcast terjadwal). Delivery yang sedang/sudah dikirim tidak terpengaruh.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jumlah delivery yang dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "example": {
+                  "cancelled": 12
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/retry-failed": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "retryFailed",
+        "summary": "Kirim ulang semua delivery gagal",
+        "description": "Mengantrekan ulang semua delivery berstatus `failed` pada broadcast ini (jumlah percobaan direset).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jumlah delivery yang diantrekan ulang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "example": {
+                  "queued": 3
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/deliveries/{id}/retry": {
+      "post": {
+        "tags": [
+          "Deliveries"
+        ],
+        "operationId": "retryDelivery",
+        "summary": "Kirim ulang satu delivery gagal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID delivery (UUID v4).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diantrekan ulang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "queued": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Delivery tidak ditemukan atau statusnya bukan `failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates": {
+      "get": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "listTemplates",
+        "summary": "Daftar template",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Template"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "createTemplate",
+        "summary": "Buat template",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dibuat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Nama template sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{id}": {
+      "get": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "getTemplate",
+        "summary": "Detail template",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TemplateId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "updateTemplate",
+        "summary": "Ubah template",
+        "description": "Mengganti seluruh isi. Broadcast yang sudah dibuat tidak terpengaruh.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TemplateId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Nama template sudah dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "deleteTemplate",
+        "summary": "Hapus template",
+        "description": "Broadcast yang sudah dibuat tidak terpengaruh.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TemplateId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dihapus"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/preview": {
+      "post": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "preview",
+        "summary": "Pratinjau render",
+        "description": "Merender isi (langsung atau dari template) untuk satu penerima, persis seperti yang akan dikirim ke WhatsApp dan email. Tidak mengirim apa pun.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "uploadFile",
+        "summary": "Unggah file lampiran",
+        "description": "Dua cara:\n\n- `multipart/form-data` dengan field `file`:\n  ```\n  curl -H \"X-Api-Key: $KEY\" -F file=@laporan.pdf http://localhost:10000/api/v1/files\n  ```\n- body mentah + `?name=` (tanpa overhead multipart, cocok untuk file besar):\n  ```\n  curl -H \"X-Api-Key: $KEY\" --data-binary @video.mp4 \"http://localhost:10000/api/v1/files?name=video.mp4\"\n  ```\n\nIsi di-stream ke disk (tidak ditampung di memori). Batas per file `FILE_MAX_MB` (default 100 MB). File dengan isi identik disimpan sekali.\n\nOpsional header `X-Content-SHA256: <hex>`: server membandingkan dengan isi yang diterima dan menolak (422) bila berbeda. Unggahan yang terputus tidak pernah tersimpan setengah. Untuk koneksi tidak stabil gunakan **unggahan bertahap** (`/api/v1/uploads`).",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nama file (wajib untuk body mentah)."
+          },
+          {
+            "name": "X-Content-SHA256",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            },
+            "description": "sha256 hex isi file (opsional, diverifikasi)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tersimpan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "File kosong / tanpa nama",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {}
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "description": "Melebihi FILE_MAX_MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {}
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Checksum tidak cocok (isi rusak di jalan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/limits": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "fileLimits",
+        "summary": "Batas lampiran",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileLimits"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/files/{id}": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "getFile",
+        "summary": "Metadata file",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "deleteFile",
+        "summary": "Hapus file",
+        "description": "Hanya untuk file yang belum dipakai broadcast.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dihapus"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Sudah dipakai broadcast",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{id}/content": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "downloadFile",
+        "summary": "Unduh isi file",
+        "description": "Mendukung header `Range` (unduhan besar bisa dilanjutkan).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi file",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Sebagian (Range)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "healthz",
+        "summary": "Health check",
+        "description": "Status producer, database, antrean per kanal, SMTP, dan sesi WAHA (`waha_session` hanya ada bila worker berjalan di proses yang sama).",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Sehat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                },
+                "example": {
+                  "producer": "ok",
+                  "smtp": "ok",
+                  "queue": {
+                    "wa": {
+                      "queued": 0,
+                      "sending": 0,
+                      "oldest_age_seconds": 0
+                    },
+                    "email": {
+                      "queued": 0,
+                      "sending": 0,
+                      "oldest_age_seconds": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database tidak dapat diakses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/unsubscribe": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "unsubscribePage",
+        "summary": "Halaman konfirmasi berhenti berlangganan",
+        "description": "Link ini disisipkan otomatis di setiap email (juga sebagai header `List-Unsubscribe`). Token ditandatangani HMAC; tidak perlu API key.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UnsubToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Halaman HTML konfirmasi.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token tidak valid.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "unsubscribe",
+        "summary": "Berhenti berlangganan",
+        "description": "Mencatat alamat ke daftar opt-out; delivery yang masih antre untuk alamat itu ditandai `skipped`. Mendukung one-click unsubscribe (RFC 8058).",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UnsubToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Berhasil berhenti berlangganan.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token tidak valid.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "createUpload",
+        "summary": "Mulai unggahan bertahap (resumable)",
+        "description": "Untuk file besar / koneksi tidak stabil. Alur:\n\n1. `POST /api/v1/uploads` `{name, size, mime?, sha256?}` → `{id, offset: 0, chunk_size}`\n2. `PATCH /api/v1/uploads/{id}` dengan header `Upload-Offset: <offset>` (+ opsional `Upload-Checksum: sha256 <base64>` per potongan), body = potongan berikutnya → `{offset}`. Ulangi.\n3. Potongan terakhir → **201** `{complete: true, file: {id, ...}}`. Pakai `file.id` di `attachments`.\n\nKoneksi putus? `GET /api/v1/uploads/{id}` → `offset`, lanjutkan dari sana (tidak dari nol). Server tidak pernah menyimpan isi rusak: offset salah → 409 (berisi offset yang benar), checksum potongan salah → 422 (potongan dibuang), sha256 file utuh salah → 422 dan sesi dihapus. Sesi yang tidak disentuh 24 jam dihapus otomatis.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "size"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "description": "ukuran total (byte)"
+                  },
+                  "mime": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "description": "hex sha256 seluruh file (opsional, sangat disarankan)"
+                  }
+                }
+              },
+              "example": {
+                "name": "video.mp4",
+                "size": 73400320,
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Sesi dibuat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Input tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "description": "size melebihi FILE_MAX_MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "getUpload",
+        "summary": "Posisi unggahan (untuk melanjutkan)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sesi; `offset` = posisi lanjut. Bila `complete`, `file` berisi hasilnya (berguna bila respons terakhir hilang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sesi tidak ada / kedaluwarsa: ulangi dari awal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "patchUpload",
+        "summary": "Kirim satu potongan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Upload-Offset",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "posisi byte awal potongan ini (= offset terakhir dari server)"
+          },
+          {
+            "name": "Upload-Checksum",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "example": "sha256 n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg="
+            },
+            "description": "sha256 (base64) potongan ini. Bila diberikan, potongan yang rusak/terputus dibuang seluruhnya; tanpa ini, byte yang sudah diterima utuh tetap disimpan."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/offset+octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Potongan diterima, belum lengkap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Lengkap & terverifikasi: `file` siap dipakai",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Potongan terputus / header salah; lanjutkan dari details.offset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sesi tidak ada / kedaluwarsa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Upload-Offset tidak cocok; details.offset = posisi yang benar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Melebihi size yang didaftarkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Checksum potongan/file tidak cocok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Files"
+        ],
+        "operationId": "deleteUpload",
+        "summary": "Batalkan unggahan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dibatalkan"
+          },
+          "404": {
+            "description": "Tidak ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object",
+                      "properties": {
+                        "offset": {
+                          "type": "integer",
+                          "description": "posisi byte untuk melanjutkan"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key"
+      }
+    },
+    "parameters": {
+      "MessageId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "ID broadcast (UUID v4).",
+        "schema": {
+          "type": "string"
+        },
+        "example": "01JF3Z8Q7K2M4N6P8R0T2V4X6Y"
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "1–500, default 50.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50
+        }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "UnsubToken": {
+        "name": "t",
+        "in": "query",
+        "required": true,
+        "description": "Token unsubscribe bertanda tangan.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "TemplateId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "ID atau nama template.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "FileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "API key tidak ada atau salah.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "API key salah",
+              "details": null
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Tidak ditemukan.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "tidak ditemukan",
+              "details": null
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Laju request terlampaui.",
+        "headers": {
+          "Retry-After": {
+            "description": "Detik sebelum mencoba lagi.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "laju request terlampaui",
+              "details": null
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Channel": {
+        "type": "string",
+        "enum": [
+          "wa",
+          "email"
+        ]
+      },
+      "MessageStatus": {
+        "type": "string",
+        "enum": [
+          "scheduled",
+          "processing",
+          "partial",
+          "completed",
+          "cancelled"
+        ],
+        "description": "`scheduled` menunggu `scheduled_at`; `processing` masih ada delivery antre/terkirim; `completed` semua berhasil (atau dilewati); `partial` selesai dengan sebagian gagal; `cancelled` dibatalkan."
+      },
+      "DeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "sending",
+          "sent",
+          "delivered",
+          "read",
+          "failed",
+          "skipped",
+          "cancelled"
+        ],
+        "description": "Alur normal `queued → sending → sent → delivered → read` (`delivered`/`read` hanya WA, dari ack WAHA). `failed` setelah error permanen atau percobaan habis; `skipped` bila tanpa alamat atau opt-out."
+      },
+      "Recipient": {
+        "type": "object",
+        "description": "Minimal salah satu `phone`/`email` sesuai kanal; jika kosong untuk suatu kanal, delivery kanal itu `skipped`.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Budi"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Nomor WA; `08…`, `+62…`, `62…` diterima.",
+            "example": "081234567890"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "budi@example.com"
+          },
+          "vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Nilai untuk `{{variabel}}` di subject/body.",
+            "example": {
+              "bulan": "Desember"
+            }
+          }
+        }
+      },
+      "CreateMessageRequest": {
+        "type": "object",
+        "required": [
+          "channels",
+          "recipients"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "description": "Wajib bila `channels` berisi `email`. Mendukung `{{variabel}}`."
+          },
+          "body": {
+            "type": "string",
+            "description": "Isi pesan (email; juga WA bila `wa_body` kosong). Wajib kecuali memakai `template_id`. Mendukung `{{variabel}}`."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "default": "text",
+            "description": "Format email. Bila `html`, WhatsApp otomatis menerima versi teks (<b> → *tebal*, <i> → _miring_, link → `teks (url)`, <li> → •). Kosong = format template atau `text`."
+          },
+          "wa_body": {
+            "type": "string",
+            "description": "Opsional: isi khusus WhatsApp (teks, format WA *tebal* _miring_ ~coret~). Menggantikan `body` untuk kanal WA."
+          },
+          "wa_session": {
+            "type": "string",
+            "description": "Opsional: nama sesi WAHA pengirim (tiap aplikasi bisa memakai nomor WA sendiri). Kosong = sesi bawaan server (`WAHA_SESSION`). Sesi harus ada di WAHA; bila tidak, 400."
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "RFC3339. Jika di masa depan, broadcast berstatus `scheduled` hingga waktunya."
+          },
+          "template_id": {
+            "type": "string",
+            "description": "ID atau nama template tersimpan (lihat /api/v1/templates).",
+            "example": "pesanan-dikirim"
+          },
+          "recipients": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10000,
+            "items": {
+              "$ref": "#/components/schemas/Recipient"
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Id file dari `POST /api/v1/files` (urutan = urutan kirim). Bila ada lampiran, `body` boleh kosong.",
+            "example": [
+              "01JF3Z8Q0K6W2N4V7R9T1B5C8D"
+            ]
+          }
+        },
+        "description": "Isi pesan berasal dari `template_id`, dari `subject`/`body`/`format`/`wa_body`, atau gabungan keduanya: field yang diisi menimpa isi template."
+      },
+      "CreateMessageResponse": {
+        "type": "object",
+        "required": [
+          "message_id",
+          "status",
+          "deliveries"
+        ],
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "deliveries": {
+            "type": "object",
+            "description": "Jumlah delivery yang diantrekan per kanal, dan yang dilewati.",
+            "properties": {
+              "wa": {
+                "type": "integer"
+              },
+              "email": {
+                "type": "integer"
+              },
+              "skipped": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "api",
+              "ui"
+            ]
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Nama API key atau user UI."
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          "template_id": {
+            "type": "string",
+            "description": "ID template yang dipakai, bila ada."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "counts": {
+            "type": "object",
+            "description": "kanal → status delivery → jumlah.",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            },
+            "example": {
+              "wa": {
+                "sent": 10,
+                "read": 4,
+                "failed": 1
+              },
+              "email": {
+                "sent": 12,
+                "skipped": 3
+              }
+            }
+          },
+          "wa_body": {
+            "type": "string",
+            "description": "Isi khusus WhatsApp, bila ada."
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/File"
+            }
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "address": {
+            "type": "string",
+            "description": "Nomor E.164 tanpa `+` atau alamat email; `-` jika tanpa alamat."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus"
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "provider_message_id": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "QueueStat": {
+        "type": "object",
+        "properties": {
+          "queued": {
+            "type": "integer"
+          },
+          "sending": {
+            "type": "integer"
+          },
+          "oldest_age_seconds": {
+            "type": "integer",
+            "description": "Umur delivery antre tertua yang sudah jatuh tempo."
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "producer": {
+            "type": "string",
+            "example": "ok"
+          },
+          "db": {
+            "type": "string",
+            "description": "Hanya ada bila error."
+          },
+          "smtp": {
+            "type": "string",
+            "description": "`ok` atau `down: <alasan>`."
+          },
+          "waha_session": {
+            "type": "string",
+            "example": "WORKING"
+          },
+          "queue": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/QueueStat"
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "details": {
+            "nullable": true,
+            "description": "Info tambahan, bentuk bergantung pada error."
+          }
+        }
+      },
+      "FieldError": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "Indeks di `recipients`; `-1` = level request."
+          },
+          "field": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "ValidationError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "validasi gagal"
+          },
+          "details": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            }
+          }
+        }
+      },
+      "TemplateInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "subject",
+          "body"
+        ],
+        "description": "Template wajib bisa dipakai di kedua kanal: `subject` dan `body` wajib, `wa_body` opsional.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Unik; bisa dipakai sebagai `template_id`.",
+            "example": "pesanan-dikirim"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject email. Mendukung `{{variabel}}`.",
+            "example": "Pesanan {{order}} dikirim"
+          },
+          "body": {
+            "type": "string",
+            "description": "Isi utama: email, dan WA bila `wa_body` kosong.",
+            "example": "<p>Halo <b>{{nama}}</b>, pesanan {{order}} sudah dikirim.</p>"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "default": "text"
+          },
+          "wa_body": {
+            "type": "string",
+            "description": "Opsional: isi khusus WhatsApp.",
+            "example": "Halo *{{nama}}* 👋 pesanan _{{order}}_ sudah dikirim."
+          }
+        }
+      },
+      "Template": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Unik; bisa dipakai sebagai `template_id`.",
+            "example": "pesanan-dikirim"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject email. Mendukung `{{variabel}}`.",
+            "example": "Pesanan {{order}} dikirim"
+          },
+          "body": {
+            "type": "string",
+            "description": "Isi utama: email, dan WA bila `wa_body` kosong.",
+            "example": "<p>Halo <b>{{nama}}</b>, pesanan {{order}} sudah dikirim.</p>"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "default": "text"
+          },
+          "wa_body": {
+            "type": "string",
+            "description": "Opsional: isi khusus WhatsApp.",
+            "example": "Halo *{{nama}}* 👋 pesanan _{{order}}_ sudah dikirim."
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variabel `{{…}}` yang dipakai.",
+            "example": [
+              "nama",
+              "order"
+            ]
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Rendered": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Versi teks email HTML."
+          }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "description": "Sama seperti isi CreateMessageRequest, untuk satu penerima.",
+        "properties": {
+          "template_id": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "html"
+            ]
+          },
+          "wa_body": {
+            "type": "string"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            },
+            "description": "Kosong = keduanya."
+          },
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "vars": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "example": {
+          "template_id": "pesanan-dikirim",
+          "recipient": {
+            "name": "Budi",
+            "vars": {
+              "order": "INV-1"
+            }
+          }
+        }
+      },
+      "PreviewResponse": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string"
+          },
+          "wa": {
+            "$ref": "#/components/schemas/Rendered"
+          },
+          "email": {
+            "$ref": "#/components/schemas/Rendered"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Variabel yang tidak punya nilai untuk penerima ini."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "description": "Masalah isi (mis. subject kosong untuk email)."
+          }
+        }
+      },
+      "File": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "01JF3Z8Q0K6W2N4V7R9T1B5C8D"
+          },
+          "name": {
+            "type": "string",
+            "example": "Laporan Q4.pdf"
+          },
+          "mime": {
+            "type": "string",
+            "example": "application/pdf"
+          },
+          "size": {
+            "type": "integer",
+            "description": "byte",
+            "example": 2483011
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FileLimits": {
+        "type": "object",
+        "properties": {
+          "max_file_bytes": {
+            "type": "integer"
+          },
+          "max_attachments": {
+            "type": "integer"
+          },
+          "wa_max_file_bytes": {
+            "type": "integer"
+          },
+          "email_max_total_bytes": {
+            "type": "integer"
+          },
+          "wa_caption_max": {
+            "type": "integer"
+          },
+          "unused_file_ttl_hours": {
+            "type": "integer"
+          },
+          "wa_file_as_link": {
+            "type": "boolean",
+            "description": "file > wa_max_file_bytes dikirim ke WA sebagai link unduhan"
+          },
+          "file_link_days": {
+            "type": "integer",
+            "description": "masa berlaku link unduhan"
+          },
+          "public_url": {
+            "type": "string",
+            "description": "basis link unduhan"
+          },
+          "public_url_local": {
+            "type": "boolean",
+            "description": "PUBLIC_URL berupa alamat lokal (link tidak bisa dibuka penerima)"
+          }
+        }
+      },
+      "Upload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "byte yang sudah diterima utuh; kirim potongan berikutnya mulai di sini"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "chunk_size": {
+            "type": "integer",
+            "description": "saran ukuran potongan (8 MiB)"
+          },
+          "file": {
+            "$ref": "#/components/schemas/File",
+            "description": "ada bila complete=true: id-nya dipakai di attachments"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

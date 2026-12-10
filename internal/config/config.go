@@ -1,0 +1,125 @@
+// Package config memuat konfigurasi dari environment variable.
+package config
+
+import (
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	Addr        string
+	DBPath      string
+	PublicURL   string // dipakai untuk link unsubscribe
+	CountryCode string // kode negara default untuk nomor lokal (08xx -> 628xx)
+
+	AdminUser     string
+	AdminPass     string
+	SessionSecret string
+	UnsubSecret   string
+	APIKeySecret  string // enkripsi salinan API key; kosong = pakai SESSION_SECRET
+
+	SMTPHost      string
+	SMTPPort      string
+	SMTPUser      string
+	SMTPPass      string
+	SMTPFrom      string
+	EmailInboxURL string // link inbox (mis. Mailpit) di UI
+
+	WahaURL     string // kosong = mode mock
+	WahaAPIKey  string
+	WahaSession string
+	WahaSecret  string // secret HMAC webhook
+
+	WAMinDelay   time.Duration
+	WAMaxDelay   time.Duration
+	WADailyLimit int
+	EmailRate    int // email per detik
+	EmailWorkers int
+	MaxAttempts  int
+	MaxRecipient int
+	APIRateLimit int // request/detik per pemanggil
+
+	// lampiran file
+	FilesDir         string // kosong = <folder db>/files
+	FileBaseURL      string // URL producer yang bisa dijangkau WAHA untuk mengunduh lampiran
+	FileMaxBytes     int64  // batas ukuran per file unggahan
+	MaxAttachments   int    // lampiran per broadcast
+	WAMaxFileBytes   int64  // batas per file untuk WhatsApp
+	WAFileAsLink     bool   // file > WAMaxFileBytes dikirim ke WA sebagai link unduhan (bukan ditolak)
+	FileLinkTTL      time.Duration
+	EmailMaxAttBytes int64 // batas total lampiran per email (sebelum base64)
+	FileTTL          time.Duration
+
+	// retensi riwayat
+	MessageTTL        time.Duration // broadcast selesai lebih tua dari ini dihapus (0 = tidak pernah)
+	RetentionInterval time.Duration // seberapa sering worker retensi berjalan
+}
+
+func Load() Config {
+	c := Config{
+		Addr:        env("SENDER_ADDR", ":8080"),
+		DBPath:      env("SENDER_DB", "data/sender.db"),
+		PublicURL:   env("PUBLIC_URL", "http://localhost:8080"),
+		CountryCode: env("DEFAULT_COUNTRY_CODE", "62"),
+
+		AdminUser:     env("ADMIN_USER", "admin"),
+		AdminPass:     env("ADMIN_PASS", "admin"),
+		SessionSecret: env("SESSION_SECRET", "dev-session-secret-change-me"),
+		UnsubSecret:   env("UNSUBSCRIBE_SECRET", "dev-unsub-secret-change-me"),
+		APIKeySecret:  env("APIKEY_SECRET", ""),
+
+		SMTPHost:      env("SMTP_HOST", "127.0.0.1"), // mailpit (lerd)
+		SMTPPort:      env("SMTP_PORT", "1025"),
+		SMTPUser:      env("SMTP_USER", ""),
+		SMTPPass:      env("SMTP_PASS", ""),
+		SMTPFrom:      env("SMTP_FROM", "Sender <noreply@sender.test>"),
+		EmailInboxURL: env("EMAIL_INBOX_URL", ""),
+
+		WahaURL:     env("WAHA_URL", ""),
+		WahaAPIKey:  env("WAHA_API_KEY", ""),
+		WahaSession: env("WAHA_SESSION", "default"),
+		WahaSecret:  env("WAHA_WEBHOOK_SECRET", ""),
+
+		WAMinDelay:   time.Duration(envInt("WA_MIN_DELAY_SEC", 3)) * time.Second,
+		WAMaxDelay:   time.Duration(envInt("WA_MAX_DELAY_SEC", 8)) * time.Second,
+		WADailyLimit: envInt("WA_DAILY_LIMIT", 500),
+		EmailRate:    envInt("EMAIL_RATE_PER_SEC", 10),
+		EmailWorkers: envInt("EMAIL_WORKERS", 4),
+		MaxAttempts:  envInt("MAX_ATTEMPTS", 5),
+		MaxRecipient: envInt("MAX_RECIPIENTS", 10000),
+		APIRateLimit: envInt("API_RATE_LIMIT", 200),
+
+		FilesDir:         env("FILES_DIR", ""),
+		FileBaseURL:      env("FILE_BASE_URL", env("PUBLIC_URL", "http://localhost:8080")),
+		FileMaxBytes:     int64(envInt("FILE_MAX_MB", 100)) << 20,
+		MaxAttachments:   envInt("MAX_ATTACHMENTS", 10),
+		WAMaxFileBytes:   int64(envInt("WA_MAX_FILE_MB", 100)) << 20,
+		WAFileAsLink:     env("WA_FILE_AS_LINK", "true") != "false",
+		FileLinkTTL:      time.Duration(envInt("FILE_LINK_DAYS", 30)) * 24 * time.Hour,
+		EmailMaxAttBytes: int64(envInt("EMAIL_MAX_ATTACH_MB", 18)) << 20,
+		FileTTL:          time.Duration(envInt("FILE_TTL_HOURS", 24)) * time.Hour,
+
+		MessageTTL:        time.Duration(envInt("MESSAGE_TTL_DAYS", 7)) * 24 * time.Hour,
+		RetentionInterval: time.Duration(max(1, envInt("RETENTION_INTERVAL_MIN", 60))) * time.Minute,
+	}
+	// link unduhan lampiran tidak boleh hidup lebih lama dari pesannya (file dihapus bersama pesan)
+	if c.MessageTTL > 0 && c.FileLinkTTL > c.MessageTTL {
+		c.FileLinkTTL = c.MessageTTL
+	}
+	return c
+}
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func envInt(k string, d int) int {
+	if v, err := strconv.Atoi(os.Getenv(k)); err == nil {
+		return v
+	}
+	return d
+}
