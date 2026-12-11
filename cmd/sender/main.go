@@ -29,10 +29,17 @@ import (
 	"sender/web"
 )
 
+// version diisi saat build rilis: go build -ldflags "-X main.version=v1.0.0"
+var version = "dev"
+
 func main() {
 	cmd := "all"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
+	}
+	if cmd == "version" || cmd == "--version" || cmd == "-v" {
+		fmt.Println("sender", version)
+		return
 	}
 	loadDotEnv(".env")
 	cfg := config.Load()
@@ -67,6 +74,7 @@ func main() {
 		}
 		fmt.Printf("reset selesai: %d message dihapus beserta delivery & event-nya\n", n)
 	case "all", "producer", "worker":
+		log.Info("sender", "version", version, "mode", cmd)
 		runServices(ctx, cmd, cfg, st, log)
 	default:
 		fmt.Fprintln(os.Stderr, "perintah tidak dikenal:", cmd)

@@ -1,0 +1,61 @@
+# Changelog
+
+Semua perubahan penting pada Sender dicatat di file ini.
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan versi mengikuti
+[Semantic Versioning](https://semver.org/lang/id/).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-11
+
+Rilis publik pertama Sender: layanan broadcast notifikasi WhatsApp & Email self-hosted dalam satu binary Go.
+
+### Fitur utama
+
+- **Broadcast WhatsApp & Email** lewat satu endpoint `POST /api/v1/messages`: kanal `wa` dan/atau `email`,
+  sampai `MAX_RECIPIENTS` penerima per broadcast, variabel per penerima (`{{nama}}`), jadwal kirim
+  (`scheduled_at`), dan `Idempotency-Key`.
+- **Antrean & worker**: pengiriman bertahap per kanal, retry dengan backoff (`MAX_ATTEMPTS`), pembatalan broadcast,
+  kirim ulang delivery gagal (per item atau sekaligus), serta retensi riwayat.
+- **WhatsApp via WAHA**: multi sesi dengan QR login dari UI, jeda acak antar pesan, batas kirim harian per sesi,
+  status terkirim/dibaca dari webhook WAHA (HMAC SHA-512), dan mode mock bila `WAHA_URL` kosong.
+- **Grup & komunitas WhatsApp**: cache grup per sesi di SQLite dengan sync berkala dan manual; komunitas dipisah
+  dari grup, lengkap dengan anggota, subgrup, dan grup pengumuman. Pengiriman ke induk komunitas ditolak dengan
+  petunjuk id grup pengumumannya.
+- **Mention WhatsApp**: sebut anggota grup dengan `@` atau `mentions: ["all"]`, dengan preview di UI.
+- **Email via SMTP**: `SMTP_ENCRYPTION` `ssl` / `tls` (STARTTLS) / `none` / `auto`, login AUTH PLAIN atau LOGIN,
+  TLS minimal 1.2, siap untuk Gmail (App Password) dan Outlook. Kuota harian Gmail (`5.4.5`) di-retry sebagai
+  gagal sementara; status koneksi SMTP diuji berkala (login penuh, cache 1 menit).
+- **Template** HTML/teks dengan isi khusus WhatsApp, preview render tanpa mengirim, dan duplikat template.
+- **Lampiran file**: unggah biasa maupun bertahap (resumable), dikirim ke WAHA lewat URL bertanda tangan;
+  file besar dikirim sebagai tautan.
+- **Opt-out**: link unsubscribe per penerima, penerima yang opt-out dilewati otomatis.
+- **API key** per aplikasi, disimpan terenkripsi, dengan rate limit per pemanggil (`API_RATE_LIMIT`).
+- **Dashboard web** (Svelte 5 + Tailwind, di-embed ke binary):
+  - menu Layanan berbasis card: statistik antrean, card per sesi WhatsApp, dan card Email;
+  - tes kirim WhatsApp & Email dalam modal dialog;
+  - Riwayat dengan filter tanggal dan status, detail per penerima;
+  - editor broadcast & template, halaman Grup WA, manajemen API key;
+  - mode gelap, tampilan HP;
+  - landing page publik sebelum login.
+- **Dokumentasi API** OpenAPI 3 di `/openapi.json` dan referensi interaktif (Scalar, tanpa CDN) di `/docs/`.
+- **Deploy**: satu binary dengan mode `all` / `producer` / `worker`, SQLite (WAL, migrasi berversi otomatis),
+  Docker Compose berisi nginx, producer, worker, dan WAHA. File `.env` dibaca otomatis (nilai berkutip dan
+  komentar di akhir baris didukung).
+- **CLI**: `sender apikey` (buat, daftar, cabut), `sender seed` (data demo dashboard), `sender reset`,
+  `sender version`.
+
+### Proyek
+
+- Lisensi [Apache-2.0](https://github.com/kobe-boga-utama/sender/blob/main/LICENSE), [NOTICE](https://github.com/kobe-boga-utama/sender/blob/main/NOTICE), [SECURITY.md](https://github.com/kobe-boga-utama/sender/blob/main/SECURITY.md) (lapor celah secara privat), dan
+  [CONTRIBUTING.md](https://github.com/kobe-boga-utama/sender/blob/main/CONTRIBUTING.md).
+- CI GitHub Actions: build UI, cek `web/dist`, `gofmt`, `go vet`, `go test -race`, build binary dan image Docker.
+- Rilis otomatis dari tag `v*`: binary Linux, macOS, dan Windows beserta `checksums.txt`.
+
+### Catatan
+
+- WhatsApp dikirim lewat WAHA, API WhatsApp tidak resmi. Lihat peringatan di [README](https://github.com/kobe-boga-utama/sender/blob/main/README.md).
+- Belum dicakup: kontak/tag/impor CSV, `callback_url`, penanganan bounce email, audit log.
+
+[Unreleased]: https://github.com/kobe-boga-utama/sender/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/kobe-boga-utama/sender/releases/tag/v1.0.0
