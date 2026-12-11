@@ -95,8 +95,18 @@ func parseGroup(m map[string]any) store.WAGroup {
 	}
 	g.Name = str(field(m, "subject", "name"))
 	g.Description = str(field(m, "desc", "description", "topic"))
+	// komunitas: GOWS IsParent/LinkedParentJID/IsDefaultSubGroup, NOWEB isCommunity/linkedParent/isCommunityAnnounce,
+	// WEBJS groupMetadata.isParentGroup/parentGroup
+	g.Community = truthy(field(m, "isParent", "isCommunity", "isParentGroup"))
+	g.ParentID = jid(field(m, "linkedParentJID", "linkedParent", "parentGroup"))
+	g.Announcement = truthy(field(m, "isDefaultSubGroup", "isCommunityAnnounce"))
 	parts, _ := field(m, "participants").([]any)
 	if meta, ok := field(m, "groupMetadata").(map[string]any); ok { // WEBJS
+		g.Community = g.Community || truthy(field(meta, "isParentGroup", "isCommunity"))
+		if g.ParentID == "" {
+			g.ParentID = jid(field(meta, "parentGroup", "linkedParent"))
+		}
+		g.Announcement = g.Announcement || truthy(field(meta, "defaultSubgroup", "isCommunityAnnounce"))
 		if g.Name == "" {
 			g.Name = str(field(meta, "subject", "name"))
 		}
@@ -106,6 +116,9 @@ func parseGroup(m map[string]any) store.WAGroup {
 		if len(parts) == 0 {
 			parts, _ = field(meta, "participants").([]any)
 		}
+	}
+	if !validate.IsGroupJID(g.ParentID) || g.ParentID == g.ID {
+		g.ParentID = ""
 	}
 	for _, p := range parts {
 		pm, ok := p.(map[string]any)
@@ -171,6 +184,11 @@ func field(m map[string]any, keys ...string) any {
 	return nil
 }
 
+func truthy(v any) bool {
+	b, _ := v.(bool)
+	return b
+}
+
 func str(v any) string {
 	s, _ := v.(string)
 	return strings.TrimSpace(s)
@@ -200,7 +218,7 @@ func jid(v any) string {
 
 // ---------------- mock ----------------
 
-// Groups mock: dua grup contoh agar fitur grup & mention bisa dicoba tanpa WAHA.
+// Groups mock: grup & komunitas contoh agar fitur grup & mention bisa dicoba tanpa WAHA.
 func (m *Mock) Groups(_ context.Context, session string) ([]store.WAGroup, error) {
 	if session == "" {
 		return nil, errors.New("mock: sesi kosong")
@@ -216,6 +234,12 @@ func (m *Mock) Groups(_ context.Context, session string) ([]store.WAGroup, error
 			Participants: []store.WAParticipant{p("6281200000001", true), p("6281200000002", false), p("6281200000003", false)}},
 		{ID: "120363000000000002@g.us", Name: "Info Pelanggan",
 			Participants: []store.WAParticipant{p("6281200000001", true), p("6281200000004", false)}},
+		{ID: "120363000000000010@g.us", Name: "Komunitas Mitra", Description: "Komunitas contoh (mock)", Community: true,
+			Participants: []store.WAParticipant{p("6281200000001", true)}},
+		{ID: "120363000000000011@g.us", Name: "Komunitas Mitra", ParentID: "120363000000000010@g.us", Announcement: true,
+			Participants: []store.WAParticipant{p("6281200000001", true), p("6281200000005", false), p("6281200000006", false)}},
+		{ID: "120363000000000012@g.us", Name: "Mitra Jawa Timur", ParentID: "120363000000000010@g.us",
+			Participants: []store.WAParticipant{p("6281200000001", true), p("6281200000005", false)}},
 	}, nil
 }
 

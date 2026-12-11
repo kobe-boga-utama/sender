@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,7 +27,7 @@ func TestGroupSyncAndMentions(t *testing.T) {
 
 	// sync manual, lalu cooldown
 	code, out = call(t, srv, key, "POST", "/api/v1/wa/groups/sync?session=default", nil)
-	if code != 200 || out["count"].(float64) != 2 {
+	if code != 200 || out["count"].(float64) != 5 {
 		t.Fatalf("sync: %d %v", code, out)
 	}
 	if code, _ := call(t, srv, key, "POST", "/api/v1/wa/groups/sync?session=default", nil); code != 429 {
@@ -135,5 +137,41 @@ func TestGroupNameOptOutAndMockSession(t *testing.T) {
 		"recipient": map[string]any{"group": grp}})
 	if wa, _ := out["wa"].(map[string]any); code != 200 || wa["body"] != "Halo Tim Operasional" {
 		t.Fatalf("preview: %d %v", code, out)
+	}
+}
+
+func TestGroupCommunities(t *testing.T) {
+	srv, st, key := testServer(t)
+	if code, out := call(t, srv, key, "POST", "/api/v1/wa/groups/sync?session=default", nil); code != 200 {
+		t.Fatalf("sync: %d %v", code, out)
+	}
+	_, out := call(t, srv, key, "GET", "/api/v1/wa/groups?session=default&q=mitra", nil)
+	byID := map[string]map[string]any{}
+	for _, it := range out["items"].([]any) {
+		g := it.(map[string]any)
+		byID[g["id"].(string)] = g
+	}
+	if c := byID["120363000000000010@g.us"]; c == nil || c["community"] != true {
+		t.Fatalf("komunitas: %v", out)
+	}
+	if g := byID["120363000000000012@g.us"]; g == nil || g["parent_id"] != "120363000000000010@g.us" || g["parent_name"] != "Komunitas Mitra" || g["community"] != nil {
+		t.Fatalf("grup anggota komunitas: %v", g)
+	}
+	if g := byID["120363000000000011@g.us"]; g == nil || g["announcement"] != true {
+		t.Fatalf("grup pengumuman: %v", g)
+	}
+	if gs, err := st.GroupSyncs(t.Context()); err != nil || len(gs) != 1 || gs[0].Count != 5 || gs[0].Communities != 1 {
+		t.Fatalf("status sync: %v %+v", err, gs)
+	}
+
+	// kirim ke induk komunitas ditolak dan menyebut grup pengumumannya
+	code, out := call(t, srv, key, "POST", "/api/v1/messages", map[string]any{
+		"channels": []string{"wa"}, "body": "x", "recipients": []any{map[string]any{"group": "120363000000000010@g.us"}}})
+	if code != 400 || !strings.Contains(fmt.Sprint(out), "120363000000000011@g.us") {
+		t.Fatalf("kirim ke komunitas harus 400: %d %v", code, out)
+	}
+	if code, out := call(t, srv, key, "POST", "/api/v1/messages", map[string]any{
+		"channels": []string{"wa"}, "body": "x", "recipients": []any{map[string]any{"group": "120363000000000011@g.us"}}}); code != 202 {
+		t.Fatalf("kirim ke grup pengumuman: %d %v", code, out)
 	}
 }

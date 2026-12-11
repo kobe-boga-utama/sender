@@ -55,6 +55,28 @@ func TestParseGroupsEngines(t *testing.T) {
 	}
 }
 
+func TestParseGroupsCommunity(t *testing.T) {
+	gs, err := parseGroups(json.RawMessage(`[
+		{"JID":"120363000000000010@g.us","Name":"Komunitas","IsParent":true,"LinkedParentJID":""},
+		{"JID":"120363000000000011@g.us","Name":"Komunitas","IsParent":false,"IsDefaultSubGroup":true,"LinkedParentJID":"120363000000000010@g.us"},
+		{"JID":"120363000000000012@g.us","Name":"Sub","LinkedParentJID":"120363000000000010@g.us"},
+		{"id":"120363000000000013@g.us","subject":"NOWEB","isCommunity":true},
+		{"JID":"120363000000000014@g.us","Name":"Lepas","LinkedParentJID":"bukan-jid"}]`))
+	if err != nil || len(gs) != 5 {
+		t.Fatalf("%v %+v", err, gs)
+	}
+	type k struct {
+		comm, ann bool
+		parent    string
+	}
+	want := []k{{true, false, ""}, {false, true, "120363000000000010@g.us"}, {false, false, "120363000000000010@g.us"}, {true, false, ""}, {false, false, ""}}
+	for i, w := range want {
+		if got := (k{gs[i].Community, gs[i].Announcement, gs[i].ParentID}); got != w {
+			t.Errorf("%s: %+v, mau %+v", gs[i].ID, got, w)
+		}
+	}
+}
+
 func TestSyncGroupsKeepsCacheOnError(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))

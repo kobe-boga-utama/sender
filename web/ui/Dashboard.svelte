@@ -9,6 +9,9 @@
   <p class="text-xs text-ink-3">Status kanal, antrean, dan tes kirim · diperbarui otomatis</p>
 </div>
 
+<!-- statistik selebar penuh, lalu satu grid card: tiap sesi WA + Email -->
 <QueuePanel />
-<WahaPanel />
-<EmailPanel />
+<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+  <WahaPanel />
+  <EmailPanel />
+</div>

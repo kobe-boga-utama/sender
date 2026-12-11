@@ -200,13 +200,18 @@ Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: 
 
 | Endpoint | Keterangan |
 |---|---|
-| `GET /api/v1/wa/groups?session=&q=` | daftar grup dari cache (tanpa anggota) + status sync terakhir |
+| `GET /api/v1/wa/groups?session=&q=` | daftar grup & komunitas dari cache (tanpa anggota) + status sync terakhir |
 | `GET /api/v1/wa/groups/{id}?session=` | detail grup beserta anggota (id untuk mention, nomor, admin) |
 | `POST /api/v1/wa/groups/sync?session=` | sync sekarang dari WAHA (maks. sekali per 15 detik per sesi) |
 
 `session` kosong = sesi bawaan. Di UI: menu **Grup WA** untuk melihat grup & anggota, sync manual, dan tombol **Kirim**
 yang membuka form broadcast dengan grup terisi. Di form broadcast, kolom nomor menerima id grup dan
-`mention=0812…;0813…` atau `mention=all`. Dalam mode mock (`WAHA_URL` kosong) tersedia dua grup contoh.
+`mention=0812…;0813…` atau `mention=all`. Dalam mode mock (`WAHA_URL` kosong) tersedia beberapa grup dan satu komunitas contoh.
+
+**Komunitas.** Item daftar grup membawa `community: true` untuk komunitas (grup induk), `parent_id`/`parent_name` untuk grup
+yang tergabung di komunitas, dan `announcement: true` untuk grup pengumuman komunitas. Status sync memuat `count` (semua item)
+dan `communities`. WhatsApp tidak menerima pesan ke komunitas itu sendiri, jadi API menolak `group` berisi id komunitas
+(400) dan menyebut id grup pengumumannya; kirim ke grup pengumuman untuk menjangkau semua anggota komunitas.
 Pesan "stop" yang dikirim di grup tidak dihitung sebagai opt-out.
 
 ### Lampiran file
@@ -287,9 +292,9 @@ Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_
 
 | Menu | Isi |
 |---|---|
-| **Layanan** | dashboard statistik, status antrean, panel Email (tes kirim) & WhatsApp (sesi, QR, tes kirim, batas harian, jumlah grup) |
+| **Layanan** | dashboard statistik, status antrean, card Email (tes kirim) & WhatsApp (card per sesi: QR, tes kirim, batas harian, jumlah grup & komunitas) |
 | **Riwayat** | daftar broadcast + filter, detail per delivery, cancel/retry |
-| **Grup WA** | grup per sesi dari cache, sync manual, anggota, pilih anggota untuk mention lalu kirim |
+| **Grup WA** | komunitas & grup per sesi (card terpisah) dari cache, sync manual, anggota, pilih anggota untuk mention lalu kirim; komunitas dikirimi lewat grup pengumumannya |
 | **Template** | kelola template WA & email |
 | **API Key** | buat, salin, cabut API key |
 | **API Docs** | `/docs/` (Scalar) |

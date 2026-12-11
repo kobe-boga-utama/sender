@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { api, fmtTime } from './api.js'
   import { relTime } from './format.js'
   import Icon from './Icon.svelte'
@@ -20,6 +20,12 @@
   let copied = $state('')
 
   const cur = $derived(sess || defSession)
+  // komunitas (grup induk) dipisah dari grup biasa; grup di dalam komunitas tetap di daftar grup
+  const communities = $derived((data?.items ?? []).filter((g) => g.community))
+  const plainGroups = $derived((data?.items ?? []).filter((g) => !g.community))
+  const byId = $derived(Object.fromEntries((data?.items ?? []).map((g) => [g.id, g])))
+  const childrenOf = (id) => plainGroups.filter((g) => g.parent_id === id)
+  const groupCount = (g) => (g ? g.count - (g.communities ?? 0) : null)
   const sessInfo = $derived(sessions.find((s) => s.name === cur))
 
   async function loadSessions() {
@@ -70,7 +76,7 @@
     if (v === sess) return
     q = ''
     sess = v
-    detail = {}
+    resetDetail()
     syncMsg = null
     history.replaceState(null, '', '#/groups' + (v ? `?session=${encodeURIComponent(v)}` : ''))
     load()
@@ -81,8 +87,9 @@
     syncMsg = null
     try {
       const r = await api(`/api/v1/wa/groups/sync?session=${encodeURIComponent(cur)}`, { method: 'POST' })
-      syncMsg = { ok: true, msg: `${r.count} grup tersinkron dari WhatsApp` }
-      detail = {}
+      const nc = r.sync?.communities ?? 0
+      syncMsg = { ok: true, msg: `${r.count - nc} grup dan ${nc} komunitas tersinkron dari WhatsApp` }
+      resetDetail()
     } catch (e) {
       syncMsg = { ok: false, msg: e.message }
     } finally {
@@ -96,6 +103,9 @@
   let picked = $state(new Set()) // nilai mention (nomor / JID lid) yang dicentang
   let mq = $state('') // cari anggota
   const group = $derived(detail[selected])
+  const selItem = $derived(byId[selected])
+  const subGroups = $derived(selItem?.community ? childrenOf(selected) : [])
+  const announcement = $derived(subGroups.find((g) => g.announcement))
   const members = $derived(group?.participants ?? [])
   const mval = (p) => p.phone || p.id
   const shownMembers = $derived(
@@ -105,29 +115,48 @@
   )
   const allPicked = $derived(members.length > 0 && picked.size === members.length)
 
-  async function select(id) {
+  // detail direset saat sync / ganti sesi; gen naik supaya hasil fetch lama dibuang dan grup terpilih dimuat ulang
+  let gen = 0
+  const inflight = new Set() // `${gen}|${id}` yang sedang diambil
+  function resetDetail() {
+    gen++
+    detail = {}
+  }
+  async function loadDetail(id) {
+    const key = `${gen}|${id}`
+    if (inflight.has(key)) return
+    inflight.add(key)
+    const g = gen
+    const at = cur
+    let res
+    try {
+      res = await api(`/api/v1/wa/groups/${encodeURIComponent(id)}?session=${encodeURIComponent(at)}`)
+    } catch (e) {
+      res = { error: e.message }
+    } finally {
+      inflight.delete(key)
+    }
+    // hasil yang datang setelah reset dibuang: jangan isi panel dengan anggota sesi lain / data sebelum sync
+    if (g === gen && at === cur) detail[id] = res
+  }
+
+  function select(id) {
     if (selected !== id) {
       selected = id
       picked = new Set()
       mq = ''
     }
-    if (!detail[id] || detail[id].error) {
-      // hasil yang datang setelah ganti sesi/sync (detail direset) dibuang: jangan isi panel dengan anggota sesi lain
-      const at = cur
-      const box = detail
-      let res
-      try {
-        res = await api(`/api/v1/wa/groups/${encodeURIComponent(id)}?session=${encodeURIComponent(at)}`)
-      } catch (e) {
-        res = { error: e.message }
-      }
-      if (at === cur && box === detail) detail[id] = res
-    }
+    if (detail[id]?.error) loadDetail(id) // klik ulang = coba lagi
   }
+  // anggota grup terpilih belum ada (baru dipilih, atau detail direset oleh sync) → ambil
+  $effect(() => {
+    const id = selected
+    if (id && !detail[id]) untrack(() => loadDetail(id))
+  })
   // pilih grup pertama otomatis bila belum ada yang dipilih / pilihan hilang setelah sync atau ganti sesi
   $effect(() => {
     const items = data?.items ?? []
-    if (items.length && !items.some((g) => g.id === selected)) select(items[0].id)
+    if (items.length && !items.some((g) => g.id === selected)) select((plainGroups[0] ?? items[0]).id)
     else if (!items.length) selected = ''
   })
 
@@ -182,9 +211,9 @@
         <span class="size-2 shrink-0 rounded-full {STATUS_DOT[s.status] ?? 'bg-slate-400'}" title={s.status}></span>
         <span class="truncate font-medium">{s.name}</span>
         {#if s.name === defSession}<span class="rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand">bawaan</span>{/if}
-        <span class="ml-auto text-lg font-semibold tabular-nums">{g ? g.count : '—'}<span class="ml-1 text-xs font-normal text-ink-3">grup</span></span>
+        <span class="ml-auto text-lg font-semibold tabular-nums">{g ? groupCount(g) : '—'}<span class="ml-1 text-xs font-normal text-ink-3">grup</span></span>
       </span>
-      <span class="truncate text-xs text-ink-3">{s.me || s.status}</span>
+      <span class="flex gap-2 text-xs text-ink-3"><span class="truncate">{s.me || s.status}</span>{#if g}<span class="ml-auto shrink-0 tabular-nums">{g.communities ?? 0} komunitas</span>{/if}</span>
       <span class="text-xs {g?.error ? 'text-red-600 dark:text-red-400' : 'text-ink-3'}">
         {#if g?.error}Sync gagal {relTime(g.attempted_at)}
         {:else if g?.synced_at}Sync {relTime(g.synced_at)}
@@ -205,7 +234,7 @@
 
   <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
     {#if data?.sync?.synced_at}
-      <span title={fmtTime(data.sync.synced_at)}>Sync terakhir: {relTime(data.sync.synced_at)} · {data.sync.count} grup</span>
+      <span title={fmtTime(data.sync.synced_at)}>Sync terakhir: {relTime(data.sync.synced_at)} · {groupCount(data.sync)} grup · {data.sync.communities ?? 0} komunitas</span>
     {:else if data}
       <span>Belum pernah sync untuk sesi ini.</span>
     {/if}
@@ -223,41 +252,75 @@
   {/if}
 </section>
 
+{#snippet item(g, extra)}
+  {@const on = g.id === selected}
+  <li>
+    <button role="option" aria-selected={on} onclick={() => select(g.id)}
+      class="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left transition {on ? 'bg-brand-soft/70' : 'hover:bg-surface-2/70'}">
+      <span class="grid size-9 shrink-0 place-items-center text-sm font-semibold {g.community ? 'rounded-xl' : 'rounded-full'} {on ? 'bg-brand text-brand-ink' : 'bg-surface-2 text-ink-2'}">{(g.name || '#').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 1).toUpperCase() || '#'}</span>
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center gap-1.5">
+          <span class="truncate text-sm font-medium">{g.name || '(tanpa nama)'}</span>
+          {#if g.announcement}<span class="shrink-0 rounded bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">pengumuman</span>{/if}
+        </span>
+        <span class="block truncate text-xs text-ink-3">
+          {#if g.parent_id}<span class="text-violet-600 dark:text-violet-400">{g.parent_name || 'Komunitas'}</span>{' · '}{/if}{extra || g.description || g.id}
+        </span>
+      </span>
+      <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums"><Icon name="user" size={11} />{g.size}</span>
+    </button>
+  </li>
+{/snippet}
+
 {#if error}
   <p class="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>
 {:else if data}
   <div class="mt-4 grid items-start gap-4 lg:grid-cols-12">
-    <!-- daftar grup -->
-    <section class="card overflow-hidden lg:col-span-5">
-      <div class="flex items-center justify-between border-b border-line px-4 py-2.5 text-xs text-ink-3">
-        <span>{data.total} grup{q ? ` cocok dengan “${q}”` : ''}</span>
-        {#if loading}<span>Memuat…</span>{/if}
-      </div>
+    <!-- daftar: komunitas dan grup di card terpisah -->
+    <div class="grid gap-4 lg:col-span-5">
+      {#if loading}<p class="-mb-2 text-right text-xs text-ink-3">Memuat…</p>{/if}
       {#if data.items.length === 0}
-        <div class="p-8 text-center text-sm text-ink-3">
-          {#if q}Tidak ada grup yang cocok.
+        <section class="card p-8 text-center text-sm text-ink-3">
+          {#if q}Tidak ada grup atau komunitas yang cocok.
           {:else if data.sync?.synced_at}Nomor di sesi ini belum bergabung di grup mana pun.
           {:else}Cache masih kosong. Klik <b>Sync {cur}</b> untuk mengambil daftar grup sesi ini.{/if}
-        </div>
+        </section>
       {:else}
-        <ul class="max-h-[34rem] divide-y divide-line overflow-y-auto" role="listbox" aria-label="Daftar grup">
-          {#each data.items as g (g.id)}
-            {@const on = g.id === selected}
-            <li>
-              <button role="option" aria-selected={on} onclick={() => select(g.id)}
-                class="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition {on ? 'bg-brand-soft/60' : 'hover:bg-surface-2/60'}">
-                <span class="grid size-9 shrink-0 place-items-center rounded-full text-sm font-semibold {on ? 'bg-brand text-brand-ink' : 'bg-surface-2 text-ink-2'}">{(g.name || '#').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 1).toUpperCase() || '#'}</span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-medium">{g.name || '(tanpa nama)'}</span>
-                  <span class="block truncate text-xs text-ink-3">{g.description || g.id}</span>
-                </span>
-                <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums"><Icon name="user" size={11} />{g.size}</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
+        <section class="card overflow-hidden" aria-labelledby="h-comm">
+          <div class="flex items-center gap-2 px-4 pt-3 pb-2">
+            <span class="grid size-7 place-items-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400"><Icon name="user" size={14} /></span>
+            <h2 id="h-comm" class="text-sm font-semibold">Komunitas</h2>
+            <span class="ml-auto text-xs text-ink-3 tabular-nums">{communities.length}{q ? ' cocok' : ''}</span>
+          </div>
+          {#if communities.length === 0}
+            <p class="px-4 pb-4 text-xs text-ink-3">{q ? 'Tidak ada komunitas yang cocok.' : 'Tidak ada komunitas di sesi ini.'}</p>
+          {:else}
+            <ul class="max-h-64 space-y-0.5 overflow-y-auto px-2 pb-2" role="listbox" aria-label="Daftar komunitas">
+              {#each communities as g (g.id)}
+                {@render item(g, `${childrenOf(g.id).length} grup`)}
+              {/each}
+            </ul>
+          {/if}
+        </section>
+
+        <section class="card overflow-hidden" aria-labelledby="h-grp">
+          <div class="flex items-center gap-2 px-4 pt-3 pb-2">
+            <span class="grid size-7 place-items-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><Icon name="chat" size={14} /></span>
+            <h2 id="h-grp" class="text-sm font-semibold">Grup</h2>
+            <span class="ml-auto text-xs text-ink-3 tabular-nums">{plainGroups.length}{q ? ` cocok dengan “${q}”` : ''}</span>
+          </div>
+          {#if plainGroups.length === 0}
+            <p class="px-4 pb-4 text-xs text-ink-3">{q ? 'Tidak ada grup yang cocok.' : 'Tidak ada grup di sesi ini.'}</p>
+          {:else}
+            <ul class="max-h-[30rem] space-y-0.5 overflow-y-auto px-2 pb-2" role="listbox" aria-label="Daftar grup">
+              {#each plainGroups as g (g.id)}
+                {@render item(g)}
+              {/each}
+            </ul>
+          {/if}
+        </section>
       {/if}
-    </section>
+    </div>
 
     <!-- detail grup + pilih anggota untuk mention -->
     <section class="card lg:sticky lg:top-20 lg:col-span-7">
@@ -267,6 +330,43 @@
         <p class="p-8 text-center text-sm text-ink-3">Memuat anggota…</p>
       {:else if group.error}
         <p class="p-5 text-sm text-red-600 dark:text-red-400">{group.error}</p>
+      {:else if group.community}
+        <!-- komunitas: tidak bisa dikirimi pesan langsung; kirim lewat grup pengumuman / grup di dalamnya -->
+        <div class="p-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-[11px] font-medium tracking-wide text-violet-600 uppercase dark:text-violet-400">Komunitas</p>
+              <h2 class="truncate text-base font-semibold">{group.name || '(tanpa nama)'}</h2>
+              <button class="mt-0.5 inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs text-ink-3 hover:text-ink" onclick={() => copy(group.id)} title="Salin id komunitas">
+                {group.id}<Icon name={copied === group.id ? 'check' : 'copy'} size={11} />
+              </button>
+            </div>
+            {#if announcement}
+              <a href={sendHref(announcement.id)} class="btn btn-primary shrink-0 text-xs"><Icon name="send" size={13} />Kirim pengumuman</a>
+            {/if}
+          </div>
+          {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">{group.description}</p>{/if}
+          <p class="mt-3 rounded-lg bg-surface-2/60 p-3 text-xs text-ink-2">
+            WhatsApp tidak menerima pesan ke komunitas itu sendiri. Kirim ke <b>grup pengumuman</b> (semua anggota komunitas)
+            atau ke salah satu grup di dalamnya.
+          </p>
+          <h3 class="mt-4 mb-2 text-sm font-medium">Grup di komunitas ini ({subGroups.length})</h3>
+          {#if subGroups.length}
+            <ul class="max-h-96 space-y-0.5 overflow-y-auto">
+              {#each subGroups.toSorted((a, b) => b.announcement - a.announcement) as sg (sg.id)}
+                <li>
+                  <button onclick={() => select(sg.id)} class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-surface-2/70">
+                    <span class="min-w-0 flex-1 truncate text-sm">{sg.name || sg.id}</span>
+                    {#if sg.announcement}<span class="shrink-0 rounded bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">pengumuman</span>{/if}
+                    <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums"><Icon name="user" size={11} />{sg.size}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="text-xs text-ink-3">{q ? 'Tidak ada grup komunitas ini yang cocok dengan pencarian.' : 'Nomor sesi ini belum bergabung di grup mana pun di komunitas ini.'}</p>
+          {/if}
+        </div>
       {:else}
         <div class="border-b border-line p-4">
           <div class="flex items-start justify-between gap-3">
@@ -279,7 +379,11 @@
             <a href={sendHref(group.id)} class="btn btn-secondary shrink-0 text-xs"><Icon name="send" size={13} />Kirim tanpa mention</a>
           </div>
           {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">{group.description}</p>{/if}
-          <p class="mt-2 text-xs text-ink-3">{members.length} anggota · {members.filter((p) => p.admin).length} admin</p>
+          <p class="mt-2 text-xs text-ink-3">
+            {members.length} anggota · {members.filter((p) => p.admin).length} admin
+            {#if selItem?.parent_id}· {selItem.announcement ? 'grup pengumuman' : 'bagian'} komunitas
+              <button class="cursor-pointer font-medium text-violet-600 hover:underline dark:text-violet-400" onclick={() => select(selItem.parent_id)}>{selItem.parent_name || selItem.parent_id}</button>{/if}
+          </p>
         </div>
 
         <div class="p-4">
