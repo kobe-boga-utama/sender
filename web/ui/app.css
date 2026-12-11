@@ -49,6 +49,9 @@
 @layer base {
   body { @apply bg-canvas text-ink antialiased; }
   ::selection { background: color-mix(in srgb, var(--brand) 30%, transparent); }
+  /* scrollbar disembunyikan di semua elemen (termasuk body); scroll dengan roda/sentuh/keyboard tetap jalan */
+  * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
 }
 
 @layer components {

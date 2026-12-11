@@ -24,6 +24,13 @@ type WAGroup struct {
 	Size         int             `json:"size"`
 	Participants []WAParticipant `json:"participants,omitempty"`
 	SyncedAt     string          `json:"synced_at"`
+	// Community: komunitas (grup induk) — tidak bisa dikirimi pesan, hanya grup di dalamnya.
+	Community bool `json:"community,omitempty"`
+	// ParentID/ParentName: komunitas tempat grup ini tergabung (kosong = grup lepas).
+	ParentID   string `json:"parent_id,omitempty"`
+	ParentName string `json:"parent_name,omitempty"`
+	// Announcement: grup pengumuman bawaan komunitas.
+	Announcement bool `json:"announcement,omitempty"`
 }
 
 // GroupSync status sync grup terakhir per sesi.
@@ -32,7 +39,8 @@ type GroupSync struct {
 	SyncedAt    string `json:"synced_at,omitempty"` // terakhir berhasil
 	AttemptedAt string `json:"attempted_at"`
 	Error       string `json:"error,omitempty"`
-	Count       int    `json:"count"`
+	Count       int    `json:"count"`       // semua item cache (grup + komunitas)
+	Communities int    `json:"communities"` // berapa di antaranya komunitas
 }
 
 // ReplaceGroups mengganti seluruh cache grup sesi dengan hasil sync terbaru.
@@ -45,8 +53,9 @@ func (s *Store) ReplaceGroups(ctx context.Context, session string, groups []WAGr
 	if _, err := tx.ExecContext(ctx, `DELETE FROM wa_groups WHERE session=?`, session); err != nil {
 		return err
 	}
-	ins, err := tx.PrepareContext(ctx, `INSERT INTO wa_groups(session,id,name,description,size,participants,synced_at) VALUES(?,?,?,?,?,?,?)
-		ON CONFLICT(session,id) DO UPDATE SET name=excluded.name, description=excluded.description, size=excluded.size, participants=excluded.participants`)
+	ins, err := tx.PrepareContext(ctx, `INSERT INTO wa_groups(session,id,name,description,size,participants,synced_at,community,parent_id,announcement) VALUES(?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(session,id) DO UPDATE SET name=excluded.name, description=excluded.description, size=excluded.size, participants=excluded.participants,
+		community=excluded.community, parent_id=excluded.parent_id, announcement=excluded.announcement`)
 	if err != nil {
 		return err
 	}
@@ -59,7 +68,7 @@ func (s *Store) ReplaceGroups(ctx context.Context, session string, groups []WAGr
 		}
 		pj, _ := json.Marshal(p)
 		size := max(g.Size, len(g.Participants))
-		if _, err := ins.ExecContext(ctx, session, g.ID, g.Name, g.Description, size, string(pj), now); err != nil {
+		if _, err := ins.ExecContext(ctx, session, g.ID, g.Name, g.Description, size, string(pj), now, g.Community, g.ParentID, g.Announcement); err != nil {
 			return err
 		}
 	}
@@ -80,13 +89,13 @@ func (s *Store) RecordGroupSyncError(ctx context.Context, session, msg string) e
 
 // ListGroups: grup sesi (tanpa daftar anggota), urut nama; q mencari di nama/id.
 func (s *Store) ListGroups(ctx context.Context, session, q string) ([]WAGroup, error) {
-	where, args := `session=?`, []any{session}
+	where, args := `g.session=?`, []any{session}
 	if q = strings.TrimSpace(q); q != "" {
-		where += ` AND (name LIKE ? ESCAPE '\' OR id LIKE ? ESCAPE '\')`
+		where += ` AND (g.name LIKE ? ESCAPE '\' OR g.id LIKE ? ESCAPE '\')`
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 		args = append(args, like, like)
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT session,id,name,description,size,synced_at FROM wa_groups WHERE `+where+` ORDER BY name COLLATE NOCASE, id`, args...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+groupCols+` FROM wa_groups g`+groupParent+` WHERE `+where+` ORDER BY g.name COLLATE NOCASE, g.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +103,7 @@ func (s *Store) ListGroups(ctx context.Context, session, q string) ([]WAGroup, e
 	out := []WAGroup{}
 	for rows.Next() {
 		var g WAGroup
-		if err := rows.Scan(&g.Session, &g.ID, &g.Name, &g.Description, &g.Size, &g.SyncedAt); err != nil {
+		if err := rows.Scan(g.scanDest()...); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -102,12 +111,22 @@ func (s *Store) ListGroups(ctx context.Context, session, q string) ([]WAGroup, e
 	return out, rows.Err()
 }
 
+// kolom grup tanpa anggota (urutan sesuai scanDest) + nama komunitas induk.
+const (
+	groupCols   = `g.session,g.id,g.name,g.description,g.size,g.synced_at,g.community,g.parent_id,g.announcement,COALESCE(p.name,'')`
+	groupParent = ` LEFT JOIN wa_groups p ON p.session=g.session AND p.id=g.parent_id AND g.parent_id<>''`
+)
+
+func (g *WAGroup) scanDest() []any {
+	return []any{&g.Session, &g.ID, &g.Name, &g.Description, &g.Size, &g.SyncedAt, &g.Community, &g.ParentID, &g.Announcement, &g.ParentName}
+}
+
 // GetGroup: satu grup beserta anggotanya.
 func (s *Store) GetGroup(ctx context.Context, session, id string) (*WAGroup, error) {
 	var g WAGroup
 	var pj string
-	err := s.DB.QueryRowContext(ctx, `SELECT session,id,name,description,size,participants,synced_at FROM wa_groups WHERE session=? AND id=?`, session, id).
-		Scan(&g.Session, &g.ID, &g.Name, &g.Description, &g.Size, &pj, &g.SyncedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT `+groupCols+`,g.participants FROM wa_groups g`+groupParent+` WHERE g.session=? AND g.id=?`, session, id).
+		Scan(append(g.scanDest(), &pj)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -135,7 +154,8 @@ func (s *Store) GroupSyncs(ctx context.Context) ([]GroupSync, error) {
 }
 
 func (s *Store) groupSyncs(ctx context.Context, tail string, args ...any) ([]GroupSync, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT session,COALESCE(synced_at,''),attempted_at,error,count FROM wa_group_syncs `+tail, args...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT session,COALESCE(synced_at,''),attempted_at,error,count,
+		(SELECT COUNT(*) FROM wa_groups g WHERE g.session=wa_group_syncs.session AND g.community=1) FROM wa_group_syncs `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +163,7 @@ func (s *Store) groupSyncs(ctx context.Context, tail string, args ...any) ([]Gro
 	out := []GroupSync{}
 	for rows.Next() {
 		var g GroupSync
-		if err := rows.Scan(&g.Session, &g.SyncedAt, &g.AttemptedAt, &g.Error, &g.Count); err != nil {
+		if err := rows.Scan(&g.Session, &g.SyncedAt, &g.AttemptedAt, &g.Error, &g.Count, &g.Communities); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

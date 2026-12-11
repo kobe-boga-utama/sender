@@ -133,10 +133,26 @@ func loadDotEnv(path string) {
 		if k, v, ok := strings.Cut(l, "="); ok && l[0] != '#' {
 			k = strings.TrimSpace(k)
 			if _, set := os.LookupEnv(k); !set {
-				_ = os.Setenv(k, strings.Trim(strings.TrimSpace(v), `"'`))
+				_ = os.Setenv(k, dotEnvValue(v))
 			}
 		}
 	}
+}
+
+// dotEnvValue: nilai berkutip diambil utuh ("a # b"); tanpa kutip, komentar " # …" di akhir baris dibuang.
+func dotEnvValue(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') {
+		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
+			return v[1 : end+1]
+		}
+	}
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	} else if i := strings.Index(v, "\t#"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
 }
 
 const apikeyUsage = `pemakaian:

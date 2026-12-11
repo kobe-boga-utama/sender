@@ -136,6 +136,15 @@ func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (ad
 			cached, name = g, g.Name
 		}
 	}
+	if cached != nil && cached.Community {
+		// WhatsApp menolak pesan ke grup induk komunitas; pengumuman dikirim lewat grup pengumumannya
+		msg := addr + " adalah komunitas, bukan grup: kirim ke grup di dalamnya"
+		if ann := s.communityAnnouncement(ctx, session, addr); ann != "" {
+			msg += " (grup pengumuman: " + ann + ")"
+		}
+		bad("group", msg)
+		return
+	}
 	seen := map[string]bool{}
 	add := func(j string) {
 		if validate.IsUserJID(j) && s.st.OptedOut(ctx, "wa", validate.JIDUser(j)) {
@@ -173,6 +182,20 @@ func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (ad
 		}
 	}
 	return
+}
+
+// communityAnnouncement: id grup pengumuman komunitas (dari cache), kosong bila tidak diketahui.
+func (s *Server) communityAnnouncement(ctx context.Context, session, community string) string {
+	gs, err := s.st.ListGroups(ctx, session, "")
+	if err != nil {
+		return ""
+	}
+	for _, g := range gs {
+		if g.ParentID == community && g.Announcement {
+			return g.ID
+		}
+	}
+	return ""
 }
 
 // waVars: variabel untuk render WA; {{mention}} = daftar "@nomor" yang di-mention,
