@@ -5,7 +5,7 @@ build: ui ; go build -o bin/sender ./cmd/sender
 run:   build ; ./bin/sender
 # dev: WA mock, jeda 0 detik; UI hot-reload: (cd web && npm run dev) -> :5173
 dev:   ; WA_MIN_DELAY_SEC=0 WA_MAX_DELAY_SEC=0 go run ./cmd/sender
-test:  ; go test ./...
+test:  ; go test ./cmd/... ./internal/... ./web   # bukan ./...: web/node_modules berisi paket Go
 
 # docker compose (butuh .env)
 docker-build: ; docker compose build
