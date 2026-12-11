@@ -5,10 +5,31 @@
   import ThemeToggle from './ThemeToggle.svelte'
 
   const year = new Date().getFullYear()
+  const REPO = 'kobe-boga-utama/sender'
+  const GH = `https://github.com/${REPO}`
+  const RELEASES = `${GH}/releases/latest`
   let progress = $state(0)
   let scrolled = $state(false)
+  let stars = $state(null) // jumlah star GitHub; null = belum/ gagal dimuat
+  let tag = $state('') // versi rilis terbaru, mis. v1.0.0
+
+  // info repo publik dari GitHub API; di-cache 10 menit agar tidak kena rate limit (60/jam per IP)
+  async function loadRepo() {
+    const KEY = 'sender-gh'
+    try {
+      const c = JSON.parse(sessionStorage.getItem(KEY) || 'null')
+      if (c && Date.now() - c.at < 600e3) return ((stars = c.stars), (tag = c.tag))
+    } catch {}
+    const get = (u) => fetch(`https://api.github.com/repos/${REPO}${u}`, { headers: { Accept: 'application/vnd.github+json' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    const [repo, rel] = await Promise.all([get(''), get('/releases/latest')])
+    stars = repo?.stargazers_count ?? null
+    tag = rel?.tag_name ?? ''
+    if (repo) sessionStorage.setItem(KEY, JSON.stringify({ at: Date.now(), stars, tag }))
+  }
+  const fmtStars = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace('.0', '')}k` : String(n))
 
   onMount(() => {
+    loadRepo()
     const onScroll = () => {
       const h = document.documentElement.scrollHeight - innerHeight
       progress = h > 0 ? scrollY / h : 0
@@ -88,12 +109,16 @@
         </span>
       </a>
       <nav class="hidden items-center gap-1 md:flex">
-        {#each [['fitur', 'Fitur'], ['alur', 'Alur Kerja'], ['api', 'API']] as [id, label]}
+        {#each [['fitur', 'Fitur'], ['alur', 'Alur Kerja'], ['api', 'API'], ['unduh', 'Unduh']] as [id, label]}
           <button type="button" onclick={() => go(id)} class="rounded-lg px-3 py-1.5 text-[15px] text-ink-2 transition hover:bg-surface-2 hover:text-ink">{label}</button>
         {/each}
         <a href="/docs/" class="rounded-lg px-3 py-1.5 text-[15px] text-ink-2 transition hover:bg-surface-2 hover:text-ink">Dokumentasi</a>
       </nav>
       <div class="ml-auto flex items-center gap-2">
+        <a href={GH} target="_blank" rel="noopener" class="hidden items-center overflow-hidden rounded-xl border border-line text-sm font-semibold transition hover:bg-surface-2 sm:inline-flex" title="Beri star Sender di GitHub">
+          <span class="flex items-center gap-1.5 px-3 py-2"><Icon name="github" size={16} />Star</span>
+          {#if stars !== null}<span class="flex items-center gap-1 border-l border-line px-2.5 py-2 tabular-nums"><Icon name="star" size={13} />{fmtStars(stars)}</span>{/if}
+        </a>
         <ThemeToggle />
         <a href="#/login" class="inline-flex items-center gap-1.5 rounded-xl bg-ink px-4 py-2 text-[15px] font-semibold text-surface shadow-sm transition hover:opacity-90">Masuk <Icon name="arrow" size={15} /></a>
       </div>
@@ -118,7 +143,14 @@
         </p>
         <div class="mt-8 flex flex-wrap gap-3">
           <a href="#/login" class="inline-flex items-center gap-2 rounded-xl bg-ink px-5 py-3 font-semibold text-surface shadow-sm transition hover:opacity-90">Masuk ke Sender <Icon name="arrow" size={16} /></a>
-          <a href="/docs/" class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface/70 px-5 py-3 font-semibold backdrop-blur transition hover:bg-surface-2"><Icon name="braces" size={16} /> Lihat API Docs</a>
+          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface/70 px-5 py-3 font-semibold backdrop-blur transition hover:bg-surface-2"><Icon name="download" size={16} /> Download {tag}</a>
+        </div>
+        <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-2">
+          <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 transition hover:text-ink"><Icon name="github" size={15} />Star di GitHub{#if stars !== null}<span class="inline-flex items-center gap-0.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tabular-nums"><Icon name="star" size={11} />{fmtStars(stars)}</span>{/if}</a>
+          <span class="text-ink-3">·</span>
+          <span>Open source · Apache-2.0</span>
+          <span class="text-ink-3">·</span>
+          <a href="/docs/" class="inline-flex items-center gap-1.5 transition hover:text-ink"><Icon name="braces" size={14} />API Docs</a>
         </div>
       </div>
 
@@ -321,6 +353,42 @@
     </div>
   </section>
 
+  <!-- Open source / self-host -->
+  <section id="unduh" class="scroll-mt-16 border-t border-line pt-20 pb-20">
+    <div class="mx-auto grid max-w-6xl items-center gap-10 px-5 lg:grid-cols-2">
+      <div use:reveal>
+        <span class="text-xs font-bold tracking-[0.12em] text-emerald-600 uppercase dark:text-emerald-400">Open source · Apache-2.0</span>
+        <h2 class="mt-3 text-4xl font-extrabold tracking-[-0.03em]">Pasang di server sendiri.</h2>
+        <p class="mt-4 text-lg leading-relaxed text-ink-2">Satu binary tanpa dependensi, data di SQLite. Tersedia untuk Linux, macOS, dan Windows, atau jalankan lengkap dengan WAHA lewat Docker Compose.</p>
+        <div class="mt-8 flex flex-wrap gap-3">
+          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl bg-ink px-5 py-3 font-semibold text-surface shadow-sm transition hover:opacity-90"><Icon name="download" size={16} /> Download {tag || 'rilis terbaru'}</a>
+          <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-line px-5 py-3 font-semibold transition hover:bg-surface-2"><Icon name="star" size={16} /> Star di GitHub{#if stars !== null}<span class="rounded-full bg-surface-2 px-2 py-0.5 text-xs tabular-nums">{fmtStars(stars)}</span>{/if}</a>
+        </div>
+        <p class="mt-4 text-sm text-ink-3">
+          <a href="{GH}/blob/main/CHANGELOG.md" target="_blank" rel="noopener" class="underline-offset-2 hover:text-ink hover:underline">Changelog</a> ·
+          <a href="{GH}/releases" target="_blank" rel="noopener" class="underline-offset-2 hover:text-ink hover:underline">Semua rilis</a> ·
+          <a href="{GH}/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" class="underline-offset-2 hover:text-ink hover:underline">Berkontribusi</a>
+        </p>
+      </div>
+      <div use:reveal={150} class="overflow-hidden rounded-2xl border border-white/10 bg-[#0f1020] shadow-2xl">
+        <div class="flex items-center gap-1.5 border-b border-white/10 px-4 py-3">
+          <span class="size-2.5 rounded-full bg-red-400/80"></span><span class="size-2.5 rounded-full bg-amber-400/80"></span><span class="size-2.5 rounded-full bg-emerald-400/80"></span>
+          <span class="ml-3 font-mono text-xs text-white/40">terminal</span>
+        </div>
+        <pre class="overflow-x-auto p-5 font-mono text-[13px] leading-relaxed text-white/85"><span class="text-white/40"># unduh arsip untuk OS Anda dari halaman Releases, lalu:</span>
+<span class="text-pink-300">tar</span> -xzf sender_{tag || 'v1.0.0'}_linux_amd64.tar.gz
+<span class="text-pink-300">cd</span> sender_{tag || 'v1.0.0'}_linux_amd64
+<span class="text-pink-300">cp</span> .env.example .env   <span class="text-white/40"># isi ADMIN_PASS, SMTP, WAHA</span>
+<span class="text-pink-300">./sender</span>
+<span class="text-sky-300">level=INFO msg="producer berjalan" addr=:8080</span>
+
+<span class="text-white/40"># atau lengkap dengan WAHA + nginx</span>
+<span class="text-pink-300">git</span> clone {GH}.git && <span class="text-pink-300">cd</span> sender
+<span class="text-pink-300">cp</span> .env.example .env && <span class="text-pink-300">make</span> docker-up</pre>
+      </div>
+    </div>
+  </section>
+
   <!-- CTA -->
   <section class="px-5 pb-20">
     <div use:reveal class="cta relative mx-auto max-w-6xl overflow-hidden rounded-3xl px-6 py-16 text-center text-white sm:py-20">
@@ -328,13 +396,14 @@
       <div class="relative">
         <span class="logo mx-auto grid size-16 place-items-center rounded-2xl text-white shadow-lg ring-4 ring-white/20"><Icon name="send" size={30} /></span>
         <h2 class="mt-6 text-4xl font-extrabold tracking-[-0.03em] sm:text-5xl">Siap kirim broadcast pertama?</h2>
-        <p class="mx-auto mt-4 max-w-xl text-lg text-white/80">Masuk dengan akun admin Sender, atau minta API key ke admin untuk integrasi aplikasi Anda.</p>
+        <p class="mx-auto mt-4 max-w-xl text-lg text-white/80">Masuk ke dashboard, atau unduh Sender dan pasang di server Anda sendiri. Gratis dan open source.</p>
         <div class="mt-8 flex flex-wrap justify-center gap-3">
           <a href="#/login" class="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3 font-semibold text-indigo-900 shadow transition hover:bg-white/90">Masuk ke Sender <Icon name="arrow" size={16} /></a>
-          <a href="/docs/" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold backdrop-blur transition hover:bg-white/20"><Icon name="braces" size={16} /> Lihat API Docs</a>
+          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold backdrop-blur transition hover:bg-white/20"><Icon name="download" size={16} /> Download {tag}</a>
+          <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold backdrop-blur transition hover:bg-white/20"><Icon name="github" size={16} /> Star{#if stars !== null}<span class="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-2 py-0.5 text-xs tabular-nums"><Icon name="star" size={11} />{fmtStars(stars)}</span>{/if}</a>
         </div>
         <div class="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-white/80">
-          {#each ['WhatsApp & Email', 'Retry otomatis', 'Bisa dibuka dari HP'] as t}
+          {#each ['WhatsApp & Email', 'Open source Apache-2.0', 'Self-hosted'] as t}
             <span class="flex items-center gap-1.5"><span class="grid size-4 place-items-center rounded-full bg-white/20"><Icon name="check" size={10} /></span>{t}</span>
           {/each}
         </div>
@@ -354,8 +423,8 @@
       </div>
       {#each [
         ['Produk', [['Fitur', () => go('fitur')], ['Alur kerja', () => go('alur')], ['API', () => go('api')]]],
-        ['Panduan', [['Dokumentasi API', '/docs/'], ['OpenAPI JSON', '/openapi.json']]],
-        ['Akses', [['Masuk ke Sender', '#/login']]],
+        ['Panduan', [['Dokumentasi API', '/docs/'], ['OpenAPI JSON', '/openapi.json'], ['Changelog', `${GH}/blob/main/CHANGELOG.md`]]],
+        ['Proyek', [['GitHub', GH], ['Download', RELEASES], ['Lisensi Apache-2.0', `${GH}/blob/main/LICENSE`], ['Masuk ke Sender', '#/login']]],
       ] as [head, links]}
         <div>
           <p class="text-xs font-bold tracking-[0.12em] uppercase">{head}</p>
@@ -363,7 +432,7 @@
             {#each links as [label, to]}
               <li>
                 {#if typeof to === 'function'}<button type="button" onclick={to} class="transition hover:text-ink">{label}</button>
-                {:else}<a href={to} class="transition hover:text-ink">{label}</a>{/if}
+                {:else}<a href={to} target={to.startsWith('http') ? '_blank' : undefined} rel={to.startsWith('http') ? 'noopener' : undefined} class="transition hover:text-ink">{label}</a>{/if}
               </li>
             {/each}
           </ul>
@@ -372,7 +441,7 @@
     </div>
     <div class="border-t border-line">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 text-sm text-ink-3">
-        <span>© {year} Sender</span>
+        <span>© {year} Sender · Apache-2.0</span>
         <button type="button" onclick={() => scrollTo({ top: 0, behavior: 'smooth' })} class="inline-flex items-center gap-1 font-medium text-ink-2 transition hover:text-ink">Kembali ke atas <span class="-rotate-90"><Icon name="arrow" size={13} /></span></button>
       </div>
     </div>

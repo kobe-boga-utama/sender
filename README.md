@@ -51,6 +51,13 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 | `web/` | UI Svelte (`ui/`), `public/openapi.json`, halaman `/docs/` (Scalar) |
 | `deploy/nginx.conf` | reverse proxy (dipakai docker compose) |
 
+## Unduh binary
+
+Binary siap pakai untuk Linux, macOS, dan Windows (amd64/arm64) tersedia di
+[Releases](https://github.com/kobe-boga-utama/sender/releases/latest), lengkap dengan `checksums.txt`.
+Ekstrak arsipnya, salin `.env.example` menjadi `.env`, lalu jalankan `./sender` (cek versi dengan `./sender version`).
+Perubahan tiap versi dicatat di [CHANGELOG.md](CHANGELOG.md).
+
 ## Menjalankan lokal
 
 Butuh Go 1.27+ dan Node 22+.
