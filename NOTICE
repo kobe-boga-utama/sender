@@ -1,0 +1,10 @@
+Sender
+Copyright 2026 The Sender Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Sender is not affiliated with, endorsed by, or sponsored by WhatsApp LLC or
+Meta Platforms, Inc. "WhatsApp" is a trademark of its respective owner.
+WhatsApp messages are sent through WAHA (https://waha.devlike.pro/), an
+unofficial WhatsApp HTTP API that runs as a separate service and is not
+distributed with this product.

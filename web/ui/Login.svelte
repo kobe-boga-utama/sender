@@ -73,6 +73,7 @@
 
   <!-- Form -->
   <main class="relative flex items-center justify-center px-4 py-12 sm:px-8">
+    <a href="#/" class="btn btn-ghost absolute top-4 left-4 px-2.5 py-1.5 text-sm text-ink-2"><Icon name="back" size={15} />Beranda</a>
     <div class="absolute top-4 right-4"><ThemeToggle /></div>
 
     <div class="w-full max-w-sm">

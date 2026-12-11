@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte'
   import ThemeToggle from './ThemeToggle.svelte'
   import Login from './Login.svelte'
+  import Landing from './Landing.svelte'
   import List from './List.svelte'
   import Dashboard from './Dashboard.svelte'
   import ApiKeys from './ApiKeys.svelte'
@@ -27,6 +28,7 @@
     if (a === 'm' && b) return { page: 'detail', id: b }
     if (a === 'history') return { page: 'list' }
     if (a === 'keys') return { page: 'keys' }
+    if (a === 'login') return { page: 'login' }
     return { page: 'home' }
   }
 
@@ -52,7 +54,11 @@
 {#if !ready}
   <div class="grid min-h-screen place-items-center text-sm text-ink-3">Memuat…</div>
 {:else if !user}
-  <Login onlogin={() => location.reload()} />
+  {#if route.page === 'home' && !location.hash.replace(/^#\/?/, '')}
+    <Landing />
+  {:else}
+    <Login onlogin={() => (route.page === 'login' && history.replaceState(null, '', '#/'), location.reload())} />
+  {/if}
 {:else}
   <header class="sticky top-0 z-10 border-b border-line bg-surface/80 backdrop-blur">
     <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5">

@@ -1,11 +1,22 @@
 # Sender — Broadcast Notification WA & Email
 
+[![Lisensi: Apache-2.0](https://img.shields.io/badge/lisensi-Apache--2.0-blue.svg)](LICENSE)
+
 Layanan broadcast notifikasi **WhatsApp** (via [WAHA](https://waha.devlike.pro/)) dan **Email** (SMTP) dengan API,
 antrean, retry, opt-out, template, lampiran file, dan dashboard web.
 Implementasi PRD (MVP, FR-01…FR-12 + opt-out, cancel, retry dari fase 2).
 
 **Stack:** Go 1.27 (`net/http`, tanpa framework) · SQLite (WAL, migrasi berversi) · UI Svelte 5 + Tailwind 4 (Vite),
 di-embed ke binary · nginx + WAHA (GOWS) lewat Docker Compose.
+
+> [!WARNING]
+> **WhatsApp tidak resmi.** Pengiriman WA memakai [WAHA](https://waha.devlike.pro/), API WhatsApp tidak resmi yang
+> berjalan sebagai service terpisah. Sender tidak berafiliasi dengan WhatsApp/Meta. Pemakaian bisa melanggar
+> Ketentuan Layanan WhatsApp dan nomor dapat diblokir. Kirim hanya ke penerima yang bersedia, patuhi aturan anti-spam
+> dan perlindungan data yang berlaku, dan gunakan dengan risiko sendiri.
+>
+> **Kredensial bawaan.** Tanpa `ADMIN_USER`/`ADMIN_PASS`, login UI adalah `admin`/`admin`. Ganti sebelum Sender bisa
+> diakses dari jaringan, dan isi semua secret di `.env` dengan nilai acak. Lihat [SECURITY.md](SECURITY.md).
 
 ## Arsitektur
 
@@ -313,3 +324,12 @@ baru (jangan ubah file lama); versi yang sudah diterapkan tercatat di tabel `sch
 
 ## Belum dicakup
 Kontak/tag/CSV, `callback_url`, bounce, audit log (fase 2–3).
+
+## Kontribusi
+
+Kontribusi diterima. Baca [CONTRIBUTING.md](CONTRIBUTING.md) untuk setup, aturan kode, dan alur pull request.
+Celah keamanan dilaporkan secara privat sesuai [SECURITY.md](SECURITY.md).
+
+## Lisensi
+
+Dirilis di bawah [Apache License 2.0](LICENSE). Lihat juga [NOTICE](NOTICE).
