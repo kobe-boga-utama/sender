@@ -58,6 +58,11 @@ func NewWaha(cfg config.Config) *Waha {
 }
 
 func (w *Waha) do(ctx context.Context, method, path string, body any, out any) (int, error) {
+	return w.doN(ctx, method, path, body, out, 1<<20)
+}
+
+// doN seperti do dengan batas ukuran respons limit byte (daftar grup beserta anggotanya bisa besar).
+func (w *Waha) doN(ctx context.Context, method, path string, body any, out any, limit int64) (int, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
@@ -82,7 +87,10 @@ func (w *Waha) do(ctx context.Context, method, path string, body any, out any) (
 		return 0, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if int64(len(b)) > limit && resp.StatusCode < 300 {
+		return resp.StatusCode, fmt.Errorf("waha: respons melebihi %d MB", limit>>20)
+	}
 	if resp.StatusCode >= 300 {
 		return resp.StatusCode, fmt.Errorf("waha %d: %s", resp.StatusCode, truncate(string(b), 200))
 	}
@@ -96,7 +104,23 @@ func (w *Waha) Send(ctx context.Context, d *store.Delivery) (string, error) {
 	if len(d.Files) > 0 || len(d.Links) > 0 {
 		return w.sendWithFiles(ctx, d)
 	}
-	return w.SendText(ctx, w.sessionOf(d), d.Address, d.RenderedBody)
+	return w.post(ctx, "/api/sendText", textPayload(w.sessionOf(d), ChatID(d.Address), d.RenderedBody, d.Mentions))
+}
+
+// ChatID: alamat delivery WA -> chat id WAHA. Nomor (digit) menjadi "…@c.us"; id grup ("…@g.us") dipakai apa adanya.
+func ChatID(address string) string {
+	if strings.Contains(address, "@") {
+		return address
+	}
+	return address + "@c.us"
+}
+
+func textPayload(session, chatID, text string, mentions []string) map[string]any {
+	p := map[string]any{"session": session, "chatId": chatID, "text": text}
+	if len(mentions) > 0 {
+		p["mentions"] = mentions
+	}
+	return p
 }
 
 // sessionOf memilih sesi WAHA untuk delivery; kosong = sesi bawaan.
@@ -109,9 +133,7 @@ func (w *Waha) sessionOf(d *store.Delivery) string {
 
 // SendText mengirim teks lewat sesi tertentu; phone berupa digit E.164 tanpa "+".
 func (w *Waha) SendText(ctx context.Context, session, phone, text string) (string, error) {
-	return w.post(ctx, "/api/sendText", map[string]any{
-		"session": session, "chatId": phone + "@c.us", "text": text,
-	})
+	return w.post(ctx, "/api/sendText", textPayload(session, ChatID(phone), text, nil))
 }
 
 // post mengirim satu pesan (teks/file) ke WAHA dan mengembalikan id pesan WhatsApp.
@@ -255,7 +277,8 @@ func (w *Waha) Overview(ctx context.Context) (version, engine string, sessions [
 // Mock mensimulasikan WAHA: sukses, lalu ack delivered/read lewat callback.
 // Nomor berakhiran "0000" gagal permanen, "9999" gagal sementara (untuk uji retry).
 type Mock struct {
-	Ack func(providerID, status string)
+	Ack     func(providerID, status string)
+	Session string // nama sesi bawaan (untuk daftar sesi & grup contoh)
 }
 
 func (m *Mock) Send(ctx context.Context, d *store.Delivery) (string, error) {

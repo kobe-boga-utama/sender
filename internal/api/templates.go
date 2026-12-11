@@ -206,6 +206,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ caller) {
 		Format     string    `json:"format"`
 		WABody     string    `json:"wa_body"`
 		Channels   []string  `json:"channels"`
+		WASession  string    `json:"wa_session"`
 		Recipient  recipient `json:"recipient"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in) != nil {
@@ -224,16 +225,30 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ caller) {
 	for k, v := range in.Recipient.Vars {
 		vars[k] = v
 	}
+	var mentions []string
+	if ch["wa"] && (in.Recipient.Group != "" || len(in.Recipient.Mentions) > 0) {
+		sess := strings.TrimSpace(in.WASession)
+		if sess == "" || !validSessionName(sess) {
+			sess = s.cfg.WahaSession
+		}
+		var terrs []fieldErr
+		_, mentions, _, terrs = s.waTarget(r.Context(), sess, in.Recipient)
+		errs = append(errs, terrs...)
+	}
+	wvars := waVars(vars, mentions)
 	used := validate.Variables(c.Subject, c.Body, c.WABody)
 	missing := []string{}
 	for _, v := range used {
-		if strings.TrimSpace(vars[v]) == "" {
+		if strings.TrimSpace(wvars[v]) == "" {
 			missing = append(missing, v)
 		}
 	}
 	out := map[string]any{"template_id": tplID, "variables": used, "missing": missing, "errors": errs}
 	if ch["wa"] {
-		out["wa"] = c.Render("wa", vars)
+		rd := c.Render("wa", wvars)
+		rd.Body = validate.ApplyMentions(rd.Body, mentions)
+		out["wa"] = rd
+		out["mentions"] = mentions
 	}
 	if ch["email"] {
 		out["email"] = c.Render("email", vars)

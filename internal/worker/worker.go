@@ -55,6 +55,7 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 	start(func() { w.purgeLoop(ctx) })
 	start(func() { w.retentionLoop(ctx) })
+	start(func() { w.groupSyncLoop(ctx) })
 	wg.Wait()
 }
 
@@ -304,6 +305,40 @@ func (w *Worker) retentionLoop(ctx context.Context) {
 			}
 		}
 		sleep(ctx, w.cfg.RetentionInterval)
+	}
+}
+
+// groupSyncLoop: tiap WA_GROUP_SYNC_MIN menit, daftar grup setiap sesi WORKING diambil dari WAHA
+// dan disimpan di SQLite; klien yang membaca grup cukup membaca cache ini.
+func (w *Worker) groupSyncLoop(ctx context.Context) {
+	src, ok := w.wa.(provider.GroupSource)
+	lister, ok2 := w.wa.(provider.SessionLister)
+	if !ok || !ok2 || w.cfg.WAGroupSync <= 0 {
+		w.log.Info("sync grup WA berkala nonaktif")
+		return
+	}
+	sleep(ctx, 10*time.Second) // beri waktu sesi WAHA siap setelah start
+	for ctx.Err() == nil {
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		sessions, err := lister.Sessions(c)
+		cancel()
+		if err != nil {
+			w.log.Warn("sync grup: daftar sesi gagal", "err", err)
+		}
+		for _, s := range sessions {
+			if s.Status != "WORKING" || ctx.Err() != nil {
+				continue
+			}
+			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			n, err := provider.SyncGroups(c, src, w.st, s.Name)
+			cancel()
+			if err != nil {
+				w.log.Warn("sync grup gagal", "session", s.Name, "err", err)
+			} else {
+				w.log.Debug("sync grup", "session", s.Name, "groups", n)
+			}
+		}
+		sleep(ctx, w.cfg.WAGroupSync)
 	}
 }
 

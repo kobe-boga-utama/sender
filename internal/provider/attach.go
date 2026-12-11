@@ -30,15 +30,16 @@ type waPart struct {
 }
 
 // WAParts menyusun urutan bagian pesan WA: teks menjadi caption file pertama bila muat,
-// bila terlalu panjang (atau tidak ada file) dikirim sebagai pesan teks.
-func WAParts(body string, files []store.File) []waPart {
+// bila terlalu panjang (atau tidak ada file) dikirim sebagai pesan teks. textFirst memaksa
+// teks dikirim tersendiri (pesan dengan mention: mention hanya dikirim lewat sendText).
+func WAParts(body string, files []store.File, textFirst bool) []waPart {
 	body = strings.TrimSpace(body)
 	if len(files) == 0 {
 		return []waPart{{text: body}}
 	}
 	var parts []waPart
 	caption := body
-	if len([]rune(body)) > WACaptionMax {
+	if len([]rune(body)) > WACaptionMax || (textFirst && body != "") {
 		parts = append(parts, waPart{text: body})
 		caption = ""
 	}
@@ -106,15 +107,15 @@ func waEndpoint(f *store.File) string {
 // sendWithFiles mengirim bagian-bagian pesan berurutan, melanjutkan dari d.PartsSent
 // (bagian yang sudah terkirim pada percobaan sebelumnya tidak dikirim ulang).
 func (w *Waha) sendWithFiles(ctx context.Context, d *store.Delivery) (string, error) {
-	parts := WAParts(waBody(d), d.Files)
-	chatID := d.Address + "@c.us"
+	parts := WAParts(waBody(d), d.Files, len(d.Mentions) > 0)
+	chatID := ChatID(d.Address)
 	var last string
 	for i := d.PartsSent; i < len(parts); i++ {
 		p := parts[i]
 		var id string
 		var err error
 		if p.file == nil {
-			id, err = w.post(ctx, "/api/sendText", map[string]any{"session": w.sessionOf(d), "chatId": chatID, "text": p.text})
+			id, err = w.post(ctx, "/api/sendText", textPayload(w.sessionOf(d), chatID, p.text, d.Mentions))
 		} else {
 			file := map[string]any{"mimetype": p.file.Mime, "filename": p.file.Name}
 			if d.FileURL != nil {

@@ -80,7 +80,7 @@ func runServices(ctx context.Context, cmd string, cfg config.Config, st *store.S
 	var wahaClient *provider.Waha
 	if cfg.WahaURL == "" {
 		log.Warn("WAHA_URL kosong: WA memakai MOCK (tidak benar-benar mengirim)")
-		wa = &provider.Mock{Ack: func(id, status string) { _, _ = st.Ack(context.Background(), id, status, `{"mock":true}`) }}
+		wa = &provider.Mock{Session: cfg.WahaSession, Ack: func(id, status string) { _, _ = st.Ack(context.Background(), id, status, `{"mock":true}`) }}
 	} else {
 		wahaClient = provider.NewWaha(cfg)
 		wa = wahaClient

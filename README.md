@@ -21,7 +21,7 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 - **producer** — REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
 - **worker** — mengambil delivery dari antrean, mengirim WA (jeda acak `WA_MIN_DELAY_SEC`–`WA_MAX_DELAY_SEC`,
   batas harian per sesi) dan email (`EMAIL_RATE_PER_SEC`, `EMAIL_WORKERS`), retry dengan backoff
-  (`MAX_ATTEMPTS`), serta worker retensi.
+  (`MAX_ATTEMPTS`), worker retensi, serta sync grup WA per sesi ke SQLite (`WA_GROUP_SYNC_MIN`).
 - Satu binary `sender`, mode: `sender` (= `all`, producer + worker), `sender producer`, `sender worker`
   (berbagi file SQLite yang sama, jadi harus satu host).
 
@@ -30,11 +30,11 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 | Path | Isi |
 |---|---|
 | `cmd/sender/` | entrypoint & CLI (`all`/`producer`/`worker`, `apikey`, `seed`, `reset`) |
-| `internal/api/` | HTTP handler: messages, templates, files, uploads, UI, webhook |
-| `internal/worker/` | pemrosesan antrean, retry, retensi |
-| `internal/provider/` | WAHA, mock WA, SMTP, lampiran, token/URL bertanda tangan |
+| `internal/api/` | HTTP handler: messages, templates, files, uploads, grup WA, UI, webhook |
+| `internal/worker/` | pemrosesan antrean, retry, retensi, sync grup WA |
+| `internal/provider/` | WAHA (pesan, sesi, grup), mock WA, SMTP, lampiran, token/URL bertanda tangan |
 | `internal/store/` | akses SQLite, migrasi (`migrations/NNNN_*.sql`), enkripsi API key, seed |
-| `internal/validate/` | validasi & normalisasi nomor/email, render isi |
+| `internal/validate/` | validasi & normalisasi nomor/email/id grup/mention, render isi |
 | `internal/config/` | konfigurasi dari environment |
 | `web/` | UI Svelte (`ui/`), `public/openapi.json`, halaman `/docs/` (Scalar) |
 | `deploy/nginx.conf` | reverse proxy (dipakai docker compose) |
@@ -118,6 +118,7 @@ Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing
 | `WAHA_SESSION` | `default` | sesi WA bawaan |
 | `WA_MIN_DELAY_SEC` / `WA_MAX_DELAY_SEC` | `3` / `8` | jeda acak antar pesan WA |
 | `WA_DAILY_LIMIT` | `500` | batas WA per sesi per hari (bisa diubah dari UI, tersimpan di DB) |
+| `WA_GROUP_SYNC_MIN` | `5` | interval sync grup WA per sesi (menit), `0` = hanya manual |
 | `EMAIL_RATE_PER_SEC` / `EMAIL_WORKERS` | `10` / `4` | laju & paralelisme email |
 | `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
 | `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
@@ -146,6 +147,7 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: ord
 | `POST /api/v1/preview` | render isi untuk satu penerima tanpa mengirim |
 | `POST /api/v1/files`, `GET /api/v1/files/limits`, `GET\|DELETE /api/v1/files/{id}`, `GET /api/v1/files/{id}/content` | lampiran |
 | `POST /api/v1/uploads`, `GET\|PATCH\|DELETE /api/v1/uploads/{id}` | unggahan bertahap (resumable) |
+| `GET /api/v1/wa/groups[/{id}]`, `POST /api/v1/wa/groups/sync` | grup WA dari cache & sync manual (lihat di bawah) |
 | `POST /webhooks/waha` | webhook WAHA (HMAC SHA-512, header `X-Webhook-Hmac`) |
 | `GET\|POST /unsubscribe?t=…` | opt-out penerima |
 | `GET /healthz` | health check |
@@ -178,6 +180,34 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
 Field `subject`/`body`/`format`/`wa_body` di request (bila diisi) menimpa isi template untuk broadcast itu saja.
 `POST /api/v1/preview` merender template/isi untuk satu penerima tanpa mengirim (juga melaporkan variabel yang kosong).
 Mengubah atau menghapus template tidak memengaruhi broadcast yang sudah dibuat (isi sudah dirender per delivery).
+
+### Grup WhatsApp & mention
+Penerima WA bisa berupa grup: isi `group` (id `120363…@g.us`, akhiran boleh dihilangkan) sebagai pengganti `phone`.
+`mentions` menyebut anggota: nomor (`0812…`, `628…`), JID (`628…@c.us`, `…@lid`), atau `all` untuk semua anggota grup.
+Token `@nomor` ditaruh di `{{mention}}` bila ada di isi, selain itu ditambahkan di akhir pesan. Mention juga bisa dipakai
+di chat pribadi. Pesan berlampiran yang memakai mention dikirim sebagai teks terpisah sebelum file (mention hanya lewat `sendText`).
+
+```bash
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
+  "channels":["wa"], "wa_session":"default", "body":"Halo {{mention}}, rapat jam 9.",
+  "recipients":[{"group":"120363025246125486@g.us","mentions":["all"]},
+                {"name":"Budi","phone":"0812345678","mentions":["0813111222"]}]}'
+```
+
+**Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali:
+worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default **5**, `0` = hanya manual).
+Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: ["all"]` memakai anggota dari cache ini.
+
+| Endpoint | Keterangan |
+|---|---|
+| `GET /api/v1/wa/groups?session=&q=` | daftar grup dari cache (tanpa anggota) + status sync terakhir |
+| `GET /api/v1/wa/groups/{id}?session=` | detail grup beserta anggota (id untuk mention, nomor, admin) |
+| `POST /api/v1/wa/groups/sync?session=` | sync sekarang dari WAHA (maks. sekali per 15 detik per sesi) |
+
+`session` kosong = sesi bawaan. Di UI: menu **Grup WA** untuk melihat grup & anggota, sync manual, dan tombol **Kirim**
+yang membuka form broadcast dengan grup terisi. Di form broadcast, kolom nomor menerima id grup dan
+`mention=0812…;0813…` atau `mention=all`. Dalam mode mock (`WAHA_URL` kosong) tersedia dua grup contoh.
+Pesan "stop" yang dikirim di grup tidak dihitung sebagai opt-out.
 
 ### Lampiran file
 Unggah dulu, lalu kirim id-nya di `attachments` (di UI: bagian **Lampiran** pada form broadcast, drag & drop).
@@ -257,12 +287,13 @@ Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_
 
 | Menu | Isi |
 |---|---|
-| **Layanan** | dashboard statistik, status antrean, panel Email (tes kirim) & WhatsApp (sesi, QR, tes kirim, batas harian) |
+| **Layanan** | dashboard statistik, status antrean, panel Email (tes kirim) & WhatsApp (sesi, QR, tes kirim, batas harian, jumlah grup) |
 | **Riwayat** | daftar broadcast + filter, detail per delivery, cancel/retry |
+| **Grup WA** | grup per sesi dari cache, sync manual, anggota, pilih anggota untuk mention lalu kirim |
 | **Template** | kelola template WA & email |
 | **API Key** | buat, salin, cabut API key |
 | **API Docs** | `/docs/` (Scalar) |
-| **Buat broadcast** | form broadcast: penerima, template, preview, lampiran |
+| **Buat broadcast** | form broadcast: penerima (nomor/email/grup, mention), template, preview, lampiran |
 
 ## Database
 

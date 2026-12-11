@@ -1,0 +1,120 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"sender/internal/config"
+	"sender/internal/store"
+)
+
+func TestParseGroupsEngines(t *testing.T) {
+	cases := map[string]string{
+		"GOWS": `[{"JID":"120363000000000001@g.us","Name":"Tim Ops","Topic":"deskripsi","Participants":[
+			{"JID":"111111111111111@lid","PhoneNumber":"6281200000001@s.whatsapp.net","IsAdmin":true,"IsSuperAdmin":true},
+			{"JID":"6281200000002:7@s.whatsapp.net","IsAdmin":false},
+			{"JID":"222222222222222@lid"}]}]`,
+		"NOWEB": `{"120363000000000001@g.us":{"id":"120363000000000001@g.us","subject":"Tim Ops","desc":"deskripsi","participants":[
+			{"id":"6281200000001@s.whatsapp.net","admin":"superadmin"},
+			{"id":"6281200000002@s.whatsapp.net","admin":null},
+			{"id":"222222222222222@lid"}]}}`,
+		"WEBJS": `[{"id":{"server":"g.us","user":"120363000000000001","_serialized":"120363000000000001@g.us"},"name":"Tim Ops",
+			"groupMetadata":{"desc":"deskripsi","participants":[
+			{"id":{"_serialized":"6281200000001@c.us"},"isAdmin":true},
+			{"id":{"_serialized":"6281200000002@c.us"},"isAdmin":false},
+			{"id":{"_serialized":"222222222222222@lid"}}]}},
+			{"id":{"_serialized":"6281299999999@c.us"},"name":"bukan grup"}]`,
+	}
+	for engine, raw := range cases {
+		gs, err := parseGroups(json.RawMessage(raw))
+		if err != nil || len(gs) != 1 {
+			t.Fatalf("%s: %v %+v", engine, err, gs)
+		}
+		g := gs[0]
+		if g.ID != "120363000000000001@g.us" || g.Name != "Tim Ops" || g.Description != "deskripsi" || g.Size != 3 {
+			t.Errorf("%s: grup %+v", engine, g)
+		}
+		want := []store.WAParticipant{
+			{ID: "6281200000001@c.us", Phone: "6281200000001", Admin: true},
+			{ID: "6281200000002@c.us", Phone: "6281200000002"},
+			{ID: "222222222222222@lid"},
+		}
+		for i, p := range want {
+			if g.Participants[i] != p {
+				t.Errorf("%s: anggota %d = %+v, mau %+v", engine, i, g.Participants[i], p)
+			}
+		}
+	}
+	if _, err := parseGroups(json.RawMessage(`"x"`)); err == nil {
+		t.Error("format salah harus error")
+	}
+}
+
+func TestSyncGroupsKeepsCacheOnError(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/default/groups" {
+			http.NotFound(w, r)
+			return
+		}
+		if fail {
+			http.Error(w, "session not working", 422)
+			return
+		}
+		w.Write([]byte(`[{"id":"120363000000000001@g.us","subject":"Tim","participants":[{"id":"6281200000001@c.us"}]}]`))
+	}))
+	defer srv.Close()
+	w := NewWaha(config.Config{WahaURL: srv.URL})
+
+	if n, err := SyncGroups(ctx, w, st, "default"); err != nil || n != 1 {
+		t.Fatalf("sync: %d %v", n, err)
+	}
+	fail = true
+	if _, err := SyncGroups(ctx, w, st, "default"); err == nil {
+		t.Fatal("sync gagal harus error")
+	}
+	gs, _ := st.ListGroups(ctx, "default", "")
+	if len(gs) != 1 || gs[0].Name != "Tim" {
+		t.Fatalf("cache lama harus tetap ada: %+v", gs)
+	}
+	s, _ := st.GroupSyncOf(ctx, "default")
+	if s == nil || s.Error == "" || s.SyncedAt == "" || s.Count != 1 {
+		t.Fatalf("status sync: %+v", s)
+	}
+	g, err := st.GetGroup(ctx, "default", "120363000000000001@g.us")
+	if err != nil || len(g.Participants) != 1 || g.Participants[0].Phone != "6281200000001" {
+		t.Fatalf("get: %v %+v", err, g)
+	}
+}
+
+func TestSendTextToGroupWithMentions(t *testing.T) {
+	w, got := wahaStub(t, false)
+	d := &store.Delivery{Address: "120363000000000001@g.us", RenderedBody: "Halo @6281200000001", Mentions: []string{"6281200000001@c.us"}}
+	if _, err := w.Send(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	r := (*got)[0]
+	if r["chatId"] != "120363000000000001@g.us" || r["_path"] != "/api/sendText" {
+		t.Fatalf("payload: %+v", r)
+	}
+	if m, _ := r["mentions"].([]any); len(m) != 1 || m[0] != "6281200000001@c.us" {
+		t.Fatalf("mentions: %+v", r["mentions"])
+	}
+	// nomor biasa tetap memakai @c.us, tanpa field mentions
+	*got = nil
+	if _, err := w.Send(context.Background(), &store.Delivery{Address: "6281200000009", RenderedBody: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := (*got)[0]; r["chatId"] != "6281200000009@c.us" || r["mentions"] != nil {
+		t.Fatalf("payload nomor: %+v", r)
+	}
+}

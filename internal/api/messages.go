@@ -18,10 +18,12 @@ import (
 )
 
 type recipient struct {
-	Name  string            `json:"name"`
-	Phone string            `json:"phone"`
-	Email string            `json:"email"`
-	Vars  map[string]string `json:"vars"`
+	Name     string            `json:"name"`
+	Phone    string            `json:"phone"`
+	Email    string            `json:"email"`
+	Group    string            `json:"group"`    // WA: id grup (120363…@g.us), pengganti phone
+	Mentions []string          `json:"mentions"` // WA: nomor/JID yang di-mention, atau "all" (semua anggota grup)
+	Vars     map[string]string `json:"vars"`
 }
 
 type createReq struct {
@@ -139,34 +141,34 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 			if !chSet[ch] {
 				continue
 			}
-			var addr string
-			var ok bool
-			given := rc.Phone
-			if ch == "email" {
-				given = rc.Email
-			}
-			if strings.TrimSpace(given) != "" {
-				if ch == "wa" {
-					addr, ok = validate.NormalizePhone(given, s.cfg.CountryCode)
-					if !ok {
-						bad(i, "phone", "bukan nomor E.164 yang valid")
-					}
-				} else {
-					addr, ok = validate.NormalizeEmail(given)
-					if !ok {
-						bad(i, "email", "alamat email tidak valid")
-					}
+			var addr, sess, name string
+			var mentions []string
+			rvars := vars
+			if ch == "wa" {
+				var terrs []fieldErr
+				addr, mentions, name, terrs = s.waTarget(r.Context(), waSession, rc)
+				for _, e := range terrs {
+					bad(i, e.Field, e.Error)
 				}
-				if !ok {
+				if len(terrs) > 0 {
+					continue
+				}
+				sess, rvars = waSession, waVars(vars, mentions)
+			} else if strings.TrimSpace(rc.Email) != "" {
+				var ok bool
+				if addr, ok = validate.NormalizeEmail(rc.Email); !ok {
+					bad(i, "email", "alamat email tidak valid")
 					continue
 				}
 			}
-			sess := ""
-			if ch == "wa" {
-				sess = waSession
+			if rc.Name != "" || name == "" {
+				name = rc.Name
 			}
-			rd := content.Render(ch, vars)
-			d := store.Delivery{ID: store.NewID(), MessageID: msgID, Name: rc.Name, Channel: ch, Address: addr, Session: sess,
+			rd := content.Render(ch, rvars)
+			if len(mentions) > 0 {
+				rd.Body = validate.ApplyMentions(rd.Body, mentions)
+			}
+			d := store.Delivery{ID: store.NewID(), MessageID: msgID, Name: name, Channel: ch, Address: addr, Session: sess, Mentions: mentions,
 				Subject: rd.Subject, Format: rd.Format, RenderedBody: rd.Body, Status: "queued", NextAttemptAt: next, CreatedAt: now}
 			switch {
 			case addr == "":
