@@ -44,7 +44,6 @@
     }
   }
 
-  const fromAddr = (f) => (f?.match(/<([^>]+)>/)?.[1] ?? f ?? '').trim().toLowerCase()
   const ENC = { ssl: 'SSL/TLS', starttls: 'STARTTLS', auto: 'STARTTLS bila ada', none: 'tanpa enkripsi' }
   const OK = 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300'
   const BAD = 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-300'
@@ -75,9 +74,6 @@
       <div class="col-span-3 min-w-0 rounded-lg bg-surface-2/70 px-2.5 py-2">
         <span class="block text-[11px] text-ink-3">Pengirim</span>
         <span class="block truncate text-sm font-medium" title={info.from}>{info.from}</span>
-        {#if info.user && fromAddr(info.from) && fromAddr(info.from) !== info.user.toLowerCase()}
-          <span class="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300" title="Gmail/Outlook mengganti From yang bukan milik akun, atau menolaknya">Berbeda dengan akun login {info.user}: bisa ditulis ulang provider</span>
-        {/if}
       </div>
       <div class="rounded-lg bg-surface-2/70 px-2.5 py-2">
         <span class="block text-[11px] text-ink-3">Hari ini</span>
