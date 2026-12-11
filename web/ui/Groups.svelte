@@ -112,11 +112,16 @@
       mq = ''
     }
     if (!detail[id] || detail[id].error) {
+      // hasil yang datang setelah ganti sesi/sync (detail direset) dibuang: jangan isi panel dengan anggota sesi lain
+      const at = cur
+      const box = detail
+      let res
       try {
-        detail[id] = await api(`/api/v1/wa/groups/${encodeURIComponent(id)}?session=${encodeURIComponent(cur)}`)
+        res = await api(`/api/v1/wa/groups/${encodeURIComponent(id)}?session=${encodeURIComponent(at)}`)
       } catch (e) {
-        detail[id] = { error: e.message }
+        res = { error: e.message }
       }
+      if (at === cur && box === detail) detail[id] = res
     }
   }
   // pilih grup pertama otomatis bila belum ada yang dipilih / pilihan hilang setelah sync atau ganti sesi

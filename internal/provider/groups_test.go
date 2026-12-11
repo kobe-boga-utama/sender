@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sender/internal/config"
@@ -60,14 +61,18 @@ func TestSyncGroupsKeepsCacheOnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fail := false
+	fail, empty := false, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/default/groups" {
+		if !strings.HasSuffix(r.URL.Path, "/groups") {
 			http.NotFound(w, r)
 			return
 		}
 		if fail {
 			http.Error(w, "session not working", 422)
+			return
+		}
+		if empty {
+			w.Write([]byte(`[]`))
 			return
 		}
 		w.Write([]byte(`[{"id":"120363000000000001@g.us","subject":"Tim","participants":[{"id":"6281200000001@c.us"}]}]`))
@@ -85,6 +90,18 @@ func TestSyncGroupsKeepsCacheOnError(t *testing.T) {
 	gs, _ := st.ListGroups(ctx, "default", "")
 	if len(gs) != 1 || gs[0].Name != "Tim" {
 		t.Fatalf("cache lama harus tetap ada: %+v", gs)
+	}
+	// daftar kosong (sesi masih memuat) juga tidak boleh menghapus cache
+	fail, empty = false, true
+	if _, err := SyncGroups(ctx, w, st, "default"); err == nil {
+		t.Fatal("daftar kosong dengan cache terisi harus error")
+	}
+	if gs, _ := st.ListGroups(ctx, "default", ""); len(gs) != 1 {
+		t.Fatalf("cache terhapus oleh daftar kosong: %+v", gs)
+	}
+	// sesi tanpa cache: daftar kosong diterima apa adanya
+	if n, err := SyncGroups(ctx, w, st, "lain"); err != nil || n != 0 {
+		t.Fatalf("sesi baru tanpa grup: %d %v", n, err)
 	}
 	s, _ := st.GroupSyncOf(ctx, "default")
 	if s == nil || s.Error == "" || s.SyncedAt == "" || s.Count != 1 {

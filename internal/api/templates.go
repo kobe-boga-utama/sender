@@ -226,16 +226,17 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ caller) {
 		vars[k] = v
 	}
 	var mentions []string
+	var gname string
 	if ch["wa"] && (in.Recipient.Group != "" || len(in.Recipient.Mentions) > 0) {
 		sess := strings.TrimSpace(in.WASession)
 		if sess == "" || !validSessionName(sess) {
 			sess = s.cfg.WahaSession
 		}
 		var terrs []fieldErr
-		_, mentions, _, terrs = s.waTarget(r.Context(), sess, in.Recipient)
+		_, mentions, gname, terrs = s.waTarget(r.Context(), sess, in.Recipient)
 		errs = append(errs, terrs...)
 	}
-	wvars := waVars(vars, mentions)
+	wvars := waVars(vars, mentions, gname)
 	used := validate.Variables(c.Subject, c.Body, c.WABody)
 	missing := []string{}
 	for _, v := range used {

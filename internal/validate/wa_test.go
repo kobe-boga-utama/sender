@@ -26,6 +26,8 @@ func TestNormalizeMention(t *testing.T) {
 		"6281234567890@c.us":           "6281234567890@c.us",
 		"6281234567890@s.whatsapp.net": "6281234567890@c.us",
 		"123456789012345@lid":          "123456789012345@lid",
+		"@081234567890":                "6281234567890@c.us",
+		"@123456789012345@lid":         "123456789012345@lid",
 	} {
 		if got, ok := NormalizeMention(in, "62"); !ok || got != want {
 			t.Errorf("%q -> %q %v", in, got, ok)

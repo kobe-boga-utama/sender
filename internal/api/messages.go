@@ -153,7 +153,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 				if len(terrs) > 0 {
 					continue
 				}
-				sess, rvars = waSession, waVars(vars, mentions)
+				sess, rvars = waSession, waVars(vars, mentions, name)
 			} else if strings.TrimSpace(rc.Email) != "" {
 				var ok bool
 				if addr, ok = validate.NormalizeEmail(rc.Email); !ok {

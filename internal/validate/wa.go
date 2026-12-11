@@ -23,6 +23,9 @@ func NormalizeGroup(s string) (string, bool) {
 // IsGroupJID: chat id berupa grup.
 func IsGroupJID(s string) bool { return strings.HasSuffix(s, "@g.us") }
 
+// IsUserJID: JID nomor telepon ("628…@c.us"), bukan grup atau LID.
+func IsUserJID(s string) bool { return strings.HasSuffix(s, "@c.us") }
+
 // MentionAll: nilai khusus di "mentions" untuk menyebut semua anggota grup.
 const MentionAll = "all"
 
@@ -31,7 +34,7 @@ var lidRe = regexp.MustCompile(`^[0-9]{5,30}@lid$`)
 // NormalizeMention mengubah satu entri mention (nomor telepon, "628…@c.us",
 // "628…@s.whatsapp.net", atau "…@lid") menjadi JID WhatsApp.
 func NormalizeMention(s, cc string) (string, bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "@") // "@0812…" seperti diketik di chat
 	if lidRe.MatchString(s) {
 		return s, true
 	}
