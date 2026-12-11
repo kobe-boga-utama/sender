@@ -573,7 +573,10 @@ func (s *Server) queueOverview(w http.ResponseWriter, r *http.Request, _ caller)
 func (s *Server) emailOverview(w http.ResponseWriter, r *http.Request, _ caller) {
 	out := map[string]any{
 		"host": s.cfg.SMTPHost, "port": s.cfg.SMTPPort, "from": s.cfg.SMTPFrom,
-		"auth": s.cfg.SMTPUser != "", "inbox_url": s.cfg.EmailInboxURL,
+		"auth": s.cfg.SMTPUser != "", "user": s.cfg.SMTPUser, "inbox_url": s.cfg.EmailInboxURL,
+	}
+	if enc, err := s.smtp.Encryption(); err == nil {
+		out["encryption"] = enc
 	}
 	if err := s.smtp.Check(); err != nil {
 		out["reachable"], out["error"] = false, err.Error()

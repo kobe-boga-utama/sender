@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from './api.js'
   import Icon from './Icon.svelte'
+  import Modal from './Modal.svelte'
 
   let info = $state(null)
   let error = $state('')
@@ -43,6 +44,8 @@
     }
   }
 
+  const fromAddr = (f) => (f?.match(/<([^>]+)>/)?.[1] ?? f ?? '').trim().toLowerCase()
+  const ENC = { ssl: 'SSL/TLS', starttls: 'STARTTLS', auto: 'STARTTLS bila ada', none: 'tanpa enkripsi' }
   const OK = 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300'
   const BAD = 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-300'
 </script>
@@ -53,7 +56,7 @@
     <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400"><Icon name="mail" size={17} /></span>
     <div class="min-w-0 flex-1">
       <h3 class="truncate font-semibold">Email · SMTP</h3>
-      <p class="truncate text-xs text-ink-3">{info ? `${info.host}:${info.port}${info.auth ? ' · dengan auth' : ''}` : 'Status server'}</p>
+      <p class="truncate text-xs text-ink-3" title={info?.user ? `Login sebagai ${info.user}` : ''}>{info ? `${info.host}:${info.port} · ${ENC[info.encryption] ?? info.encryption ?? '?'}${info.auth ? ' · login' : ''}` : 'Status server'}</p>
     </div>
     {#if info}
       <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset {info.reachable ? OK : BAD}">
@@ -66,12 +69,15 @@
     <p class="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>
   {:else if info}
     {#if !info.reachable}
-      <p class="mt-2 line-clamp-2 text-xs text-red-600 dark:text-red-400" title={info.error}>SMTP tidak merespons: <span class="font-mono">{info.error}</span></p>
+      <p class="mt-2 line-clamp-3 text-xs text-red-600 dark:text-red-400" title={info.error}>SMTP gagal: <span class="font-mono">{info.error}</span></p>
     {/if}
     <div class="mt-3 grid grid-cols-3 gap-2">
       <div class="col-span-3 min-w-0 rounded-lg bg-surface-2/70 px-2.5 py-2">
         <span class="block text-[11px] text-ink-3">Pengirim</span>
         <span class="block truncate text-sm font-medium" title={info.from}>{info.from}</span>
+        {#if info.user && fromAddr(info.from) && fromAddr(info.from) !== info.user.toLowerCase()}
+          <span class="mt-0.5 block text-[11px] text-amber-700 dark:text-amber-300" title="Gmail/Outlook mengganti From yang bukan milik akun, atau menolaknya">Berbeda dengan akun login {info.user}: bisa ditulis ulang provider</span>
+        {/if}
       </div>
       <div class="rounded-lg bg-surface-2/70 px-2.5 py-2">
         <span class="block text-[11px] text-ink-3">Hari ini</span>
@@ -93,15 +99,17 @@
   {/if}
 
   <div class="mt-auto flex flex-wrap gap-2 pt-3">
-    <button type="button" onclick={() => (open = !open)} aria-expanded={open}
-      class="btn py-1 text-xs {open ? 'btn-primary' : 'btn-secondary'}"><Icon name="send" size={12} />Tes kirim</button>
+    <button type="button" onclick={() => ((result = null), (open = true))} aria-haspopup="dialog"
+      class="btn btn-secondary py-1 text-xs"><Icon name="send" size={12} />Tes kirim</button>
     {#if info?.inbox_url}
       <a href={info.inbox_url} target="_blank" rel="noopener" class="btn btn-secondary py-1 text-xs">Buka inbox <Icon name="external" size={12} /></a>
     {/if}
   </div>
+</article>
 
-  {#if open}
-    <form onsubmit={sendTest} class="mt-3 grid gap-2.5 rounded-lg bg-surface-2/70 p-3">
+<Modal {open} onclose={() => (open = false)} title="Tes kirim email"
+  subtitle={info ? `${info.host}:${info.port} · dari ${info.from}` : ''}>
+    <form onsubmit={sendTest} class="grid gap-3">
       <div>
         <label class="label text-xs" for="et-to">Alamat tujuan</label>
         <input id="et-to" type="email" class="input" bind:value={to} placeholder="nama@contoh.id" required />
@@ -112,13 +120,16 @@
       </div>
       <div>
         <label class="label text-xs" for="et-text">Pesan</label>
-        <input id="et-text" class="input" bind:value={text} required />
+        <textarea id="et-text" class="input" rows="3" bind:value={text} required></textarea>
       </div>
       <button disabled={busy || !info?.reachable} class="btn btn-primary"><Icon name="send" size={14} />{busy ? 'Mengirim…' : 'Kirim email tes'}</button>
-      <p class="hint">Langsung lewat SMTP, tanpa antrean. Maks 1 tes per 10 detik.</p>
+      {#if info && !info.reachable}
+        <p class="text-xs text-amber-700 dark:text-amber-300">Server SMTP tidak terjangkau — tes bisa dikirim setelah koneksi pulih.</p>
+      {:else}
+        <p class="hint">Langsung lewat SMTP, tanpa antrean. Maks 1 tes per 10 detik.</p>
+      {/if}
       {#if result}
         <p class="text-sm {result.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{result.ok ? '✓' : '✕'} {result.msg}</p>
       {/if}
     </form>
-  {/if}
-</article>
+</Modal>

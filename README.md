@@ -52,7 +52,11 @@ make build && ./bin/sender
 
 - UI: http://localhost:8080 (`SENDER_ADDR`, default `:8080`). Login default `admin` / `admin` (ganti via `ADMIN_USER`/`ADMIN_PASS`).
 - Dev UI dengan hot-reload: `cd web && npm run dev` → http://localhost:5173 (proxy `/api` ke :8080).
-- Email lokal → Mailpit (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`); lihat hasil di http://localhost:8025
+- Email lokal → Mailpit (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_ENCRYPTION=none`); lihat hasil di http://localhost:8025
+- Email sungguhan (Gmail) → `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_ENCRYPTION=tls`, `SMTP_USER=akun@gmail.com`,
+  `SMTP_PASSWORD=<App Password 16 huruf>` (akun wajib 2FA; password login Google ditolak), `SMTP_FROM=Nama <akun@gmail.com>`.
+  Gmail membatasi ±500 email/hari dan memblokir login beruntun, jadi turunkan `EMAIL_RATE_PER_SEC` (mis. 1) dan `EMAIL_WORKERS`.
+  Penolakan kuota (`5.4.5`) dianggap gagal sementara dan di-retry; status di menu Layanan menguji TLS + login (di-cache 1 menit).
   (`EMAIL_INBOX_URL` memunculkan link inbox di UI). Catatan: `.env.example` memakai host docker `lerd-mailpit`.
 - `WAHA_URL` kosong ⇒ WA memakai **mock**: nomor berakhiran `0000` gagal permanen, `9999` gagal sementara
   (uji retry); ack delivered/read disimulasikan.
@@ -111,7 +115,9 @@ Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing
 | `ADMIN_USER` / `ADMIN_PASS` | `admin` / `admin` | login UI |
 | `SESSION_SECRET`, `UNSUBSCRIBE_SECRET`, `APIKEY_SECRET` | dev value | **wajib diganti** di produksi |
 | `SMTP_HOST` / `SMTP_PORT` | `127.0.0.1` / `1025` | server SMTP |
-| `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | – / – / `Sender <noreply@sender.test>` | autentikasi & pengirim |
+| `SMTP_USER` / `SMTP_PASSWORD` | – / – | login SMTP (`SMTP_PASS` lama tetap dibaca); AUTH PLAIN atau LOGIN |
+| `SMTP_ENCRYPTION` | otomatis | `tls` = STARTTLS wajib (587), `ssl` = TLS langsung (465), `none` = tanpa enkripsi; kosong = 465 → ssl, selain itu STARTTLS bila ditawarkan |
+| `SMTP_FROM` | `SMTP_USER`, atau `Sender <noreply@sender.test>` | pengirim; Gmail/Outlook menulis ulang/menolak From yang bukan milik akun |
 | `EMAIL_INBOX_URL` | – | link inbox (mis. Mailpit) di UI |
 | `WAHA_URL` | – (mock) | URL WAHA (docker: `http://waha:3000`) |
 | `WAHA_API_KEY` / `WAHA_WEBHOOK_SECRET` | – | API key WAHA & secret HMAC webhook |

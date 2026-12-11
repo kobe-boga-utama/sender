@@ -3,6 +3,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { api } from './api.js'
   import Icon from './Icon.svelte'
+  import Modal from './Modal.svelte'
   import { relTime } from './format.js'
 
   let info = $state(null)
@@ -132,9 +133,7 @@
   let busy = $state(false)
   let results = $state({}) // sesi -> { ok, msg }
 
-  function toggle(name) {
-    openFor = openFor === name ? '' : name
-  }
+  const testSession = $derived(info?.sessions?.find((x) => x.name === openFor))
 
   async function sendTest(e, session) {
     e.preventDefault()
@@ -269,8 +268,8 @@
       </p>
 
       <div class="mt-auto flex flex-wrap gap-2 pt-3">
-        <button type="button" onclick={() => toggle(s.name)} aria-expanded={openFor === s.name}
-          class="btn py-1 text-xs {openFor === s.name ? 'btn-primary' : 'btn-secondary'}"><Icon name="send" size={12} />Tes kirim</button>
+        <button type="button" onclick={() => (openFor = s.name)} aria-haspopup="dialog"
+          class="btn btn-secondary py-1 text-xs"><Icon name="send" size={12} />Tes kirim</button>
         {#if !info.mock}
           {#if s.status !== 'WORKING'}
             <button type="button" onclick={() => connect(s.name)} disabled={manageBusy === s.name} aria-expanded={qrFor === s.name}
@@ -294,29 +293,33 @@
           <button type="button" onclick={closeQR} class="btn btn-ghost mt-2 px-2 py-1 text-xs">Tutup</button>
         </div>
       {/if}
-      {#if openFor === s.name}
-        <form onsubmit={(e) => sendTest(e, s.name)} class="mt-3 grid gap-2.5 rounded-lg bg-surface-2/70 p-3">
-          <div>
-            <label class="label text-xs" for="tp-{s.name}">Nomor tujuan</label>
-            <input id="tp-{s.name}" class="input" bind:value={phone} placeholder="0812… atau +62812…" inputmode="tel" required />
-          </div>
-          <div>
-            <label class="label text-xs" for="tt-{s.name}">Pesan</label>
-            <input id="tt-{s.name}" class="input" bind:value={text} required />
-          </div>
-          <button disabled={busy || s.status !== 'WORKING'} class="btn btn-primary"><Icon name="send" size={14} />{busy ? 'Mengirim…' : `Kirim via ${s.name}`}</button>
-          {#if s.status !== 'WORKING'}
-            <p class="text-xs text-amber-700 dark:text-amber-300">Sesi berstatus {s.status} — tes hanya bisa dikirim saat WORKING.</p>
-          {:else}
-            <p class="hint">Langsung lewat sesi ini, tanpa antrean. Maks 1 tes per 10 detik. Kirim hanya ke nomor yang bersedia menerima.</p>
-          {/if}
-          {#if results[s.name]}
-            <p class="text-sm {results[s.name].ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{results[s.name].ok ? '✓' : '✕'} {results[s.name].msg}</p>
-          {/if}
-        </form>
-      {/if}
     </article>
   {/each}
 {:else}
   <section class="card p-4 text-sm text-ink-3">Memuat…</section>
+{/if}
+
+{#if testSession}
+  <Modal open onclose={() => (openFor = '')} title="Tes kirim WhatsApp"
+    subtitle="Sesi {testSession.name}{testSession.me ? ' · ' + testSession.me : ''} · {testSession.status}">
+    <form onsubmit={(e) => sendTest(e, testSession.name)} class="grid gap-3">
+      <div>
+        <label class="label text-xs" for="tp-{testSession.name}">Nomor tujuan</label>
+        <input id="tp-{testSession.name}" class="input" bind:value={phone} placeholder="0812… atau +62812…" inputmode="tel" required />
+      </div>
+      <div>
+        <label class="label text-xs" for="tt-{testSession.name}">Pesan</label>
+        <textarea id="tt-{testSession.name}" class="input" rows="3" bind:value={text} required></textarea>
+      </div>
+      <button disabled={busy || testSession.status !== 'WORKING'} class="btn btn-primary"><Icon name="send" size={14} />{busy ? 'Mengirim…' : `Kirim via ${testSession.name}`}</button>
+      {#if testSession.status !== 'WORKING'}
+        <p class="text-xs text-amber-700 dark:text-amber-300">Sesi berstatus {testSession.status} — tes hanya bisa dikirim saat WORKING.</p>
+      {:else}
+        <p class="hint">Langsung lewat sesi ini, tanpa antrean. Maks 1 tes per 10 detik. Kirim hanya ke nomor yang bersedia menerima.</p>
+      {/if}
+      {#if results[testSession.name]}
+        <p class="text-sm {results[testSession.name].ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{results[testSession.name].ok ? '✓' : '✕'} {results[testSession.name].msg}</p>
+      {/if}
+    </form>
+  </Modal>
 {/if}

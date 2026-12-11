@@ -20,6 +20,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"sender/internal/config"
@@ -307,18 +308,66 @@ func (m *Mock) SessionStatus(context.Context, string) (string, error) { return "
 type SMTP struct {
 	cfg  config.Config
 	From string
+
+	mu      sync.Mutex
+	checkAt time.Time
+	checkOK error
 }
 
 func NewSMTP(cfg config.Config) *SMTP { return &SMTP{cfg: cfg} }
 
 func (s *SMTP) addr() string { return net.JoinHostPort(s.cfg.SMTPHost, s.cfg.SMTPPort) }
 
-func (s *SMTP) Check() error {
-	c, err := net.DialTimeout("tcp", s.addr(), 3*time.Second)
-	if err != nil {
-		return err
+// Encryption: mode enkripsi efektif — "ssl" (TLS langsung), "starttls" (wajib), "auto"
+// (STARTTLS bila server menawarkan), atau "none".
+func (s *SMTP) Encryption() (string, error) {
+	switch e := s.cfg.SMTPEncryption; e {
+	case "ssl", "smtps", "implicit":
+		return "ssl", nil
+	case "tls", "starttls":
+		if s.cfg.SMTPPort == "465" { // port 465 hanya TLS langsung; "tls" di sini lazim berarti itu
+			return "ssl", nil
+		}
+		return "starttls", nil
+	case "none", "plain", "false", "off":
+		return "none", nil
+	case "", "auto":
+		if s.cfg.SMTPPort == "465" {
+			return "ssl", nil
+		}
+		return "auto", nil
+	default:
+		return "", fmt.Errorf("SMTP_ENCRYPTION %q tidak dikenal (pakai tls, ssl, atau none)", e)
 	}
-	return c.Close()
+}
+
+// smtpCheckTTL: hasil cek koneksi disimpan sebentar; UI & healthz memanggil Check berkali-kali
+// dan login ke Gmail dkk. setiap 10 detik bisa dianggap mencurigakan.
+const smtpCheckTTL = time.Minute
+
+// Check: buka sesi SMTP penuh (TLS + AUTH) lalu QUIT, supaya salah password/enkripsi langsung terlihat.
+func (s *SMTP) Check() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.checkAt.IsZero() && time.Since(s.checkAt) < smtpCheckTTL {
+		return s.checkOK
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := s.dial(ctx)
+	if err == nil {
+		_ = c.Quit()
+		c.Close()
+	}
+	s.checkAt, s.checkOK = time.Now(), err
+	return err
+}
+
+// noteDial: kirim berhasil/gagal di tingkat koneksi memperbarui status tanpa menunggu TTL.
+func (s *SMTP) noteDial(err error) {
+	s.mu.Lock()
+	s.checkAt, s.checkOK = time.Now(), err
+	s.mu.Unlock()
 }
 
 func (s *SMTP) Send(ctx context.Context, d *store.Delivery) (string, error) {
@@ -332,6 +381,9 @@ func (s *SMTP) Send(ctx context.Context, d *store.Delivery) (string, error) {
 	}
 
 	c, err := s.dial(ctx)
+	if ctx.Err() == nil {
+		s.noteDial(err)
+	}
 	if err != nil {
 		return "", &SendError{Err: err}
 	}
@@ -362,13 +414,17 @@ func (s *SMTP) Send(ctx context.Context, d *store.Delivery) (string, error) {
 	return msgID, nil
 }
 
-// dial membuka sesi SMTP: TLS langsung untuk port 465, STARTTLS bila didukung server, lalu AUTH.
+// dial membuka sesi SMTP sesuai SMTP_ENCRYPTION, lalu AUTH bila SMTP_USER diisi.
 func (s *SMTP) dial(ctx context.Context) (*smtp.Client, error) {
-	var conn net.Conn
-	var err error
+	mode, err := s.Encryption()
+	if err != nil {
+		return nil, err
+	}
+	tlsCfg := &tls.Config{ServerName: s.cfg.SMTPHost, MinVersion: tls.VersionTLS12}
 	nd := &net.Dialer{Timeout: 10 * time.Second}
-	if s.cfg.SMTPPort == "465" {
-		conn, err = (&tls.Dialer{NetDialer: nd, Config: &tls.Config{ServerName: s.cfg.SMTPHost}}).DialContext(ctx, "tcp", s.addr())
+	var conn net.Conn
+	if mode == "ssl" {
+		conn, err = (&tls.Dialer{NetDialer: nd, Config: tlsCfg}).DialContext(ctx, "tcp", s.addr())
 	} else {
 		conn, err = nd.DialContext(ctx, "tcp", s.addr())
 	}
@@ -385,26 +441,85 @@ func (s *SMTP) dial(ctx context.Context) (*smtp.Client, error) {
 		conn.Close()
 		return nil, err
 	}
-	if ok, _ := c.Extension("STARTTLS"); ok && s.cfg.SMTPPort != "465" {
-		if err := c.StartTLS(&tls.Config{ServerName: s.cfg.SMTPHost}); err != nil {
-			c.Close()
-			return nil, err
+	fail := func(e error) (*smtp.Client, error) {
+		c.Close()
+		return nil, e
+	}
+	if mode == "starttls" || mode == "auto" {
+		if ok, _ := c.Extension("STARTTLS"); ok {
+			if err := c.StartTLS(tlsCfg); err != nil {
+				return fail(fmt.Errorf("STARTTLS gagal: %w", err))
+			}
+		} else if mode == "starttls" {
+			return fail(errors.New("server SMTP tidak mendukung STARTTLS (SMTP_ENCRYPTION=tls); coba ssl di port 465 atau none"))
 		}
 	}
 	if s.cfg.SMTPUser != "" {
-		if ok, _ := c.Extension("AUTH"); ok {
-			if err := c.Auth(smtp.PlainAuth("", s.cfg.SMTPUser, s.cfg.SMTPPass, s.cfg.SMTPHost)); err != nil {
-				c.Close()
-				return nil, err
-			}
+		ok, mechs := c.Extension("AUTH")
+		if !ok {
+			return fail(errors.New("server SMTP tidak menawarkan AUTH; periksa SMTP_ENCRYPTION/port (Gmail: tls + 587 atau ssl + 465)"))
+		}
+		var auth smtp.Auth
+		if hasMech(mechs, "PLAIN") || !hasMech(mechs, "LOGIN") {
+			auth = smtp.PlainAuth("", s.cfg.SMTPUser, s.cfg.SMTPPass, s.cfg.SMTPHost)
+		} else {
+			auth = &loginAuth{user: s.cfg.SMTPUser, pass: s.cfg.SMTPPass, host: s.cfg.SMTPHost}
+		}
+		if err := c.Auth(auth); err != nil {
+			return fail(fmt.Errorf("login SMTP gagal: %w", err))
 		}
 	}
 	return c, nil
 }
 
+func hasMech(list, m string) bool {
+	for _, x := range strings.Fields(list) {
+		if strings.EqualFold(x, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginAuth: AUTH LOGIN (Office365/Outlook dkk. yang tidak menawarkan PLAIN). Sama seperti PlainAuth,
+// kredensial hanya dikirim lewat koneksi TLS (atau ke localhost).
+type loginAuth struct{ user, pass, host string }
+
+func (a *loginAuth) Start(si *smtp.ServerInfo) (string, []byte, error) {
+	if !si.TLS && a.host != "localhost" && a.host != "127.0.0.1" && a.host != "::1" {
+		return "", nil, errors.New("koneksi tidak terenkripsi")
+	}
+	if si.Name != a.host {
+		return "", nil, errors.New("nama host salah")
+	}
+	return "LOGIN", nil, nil
+}
+
+func (a *loginAuth) Next(from []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	switch p := strings.ToLower(strings.TrimSpace(string(from))); {
+	case strings.HasPrefix(p, "username"):
+		return []byte(a.user), nil
+	case strings.HasPrefix(p, "password"):
+		return []byte(a.pass), nil
+	}
+	return nil, fmt.Errorf("tantangan AUTH LOGIN tidak dikenal: %q", from)
+}
+
+// smtpErr: balasan 5xx permanen, kecuali batas kirim/kuota (mis. Gmail "550 5.4.5 Daily user sending
+// limit exceeded") yang hilang sendiri, jadi di-retry.
 func smtpErr(err error) error {
 	var te *textproto.Error
-	return &SendError{Permanent: errors.As(err, &te) && te.Code >= 500, Err: err}
+	perm := errors.As(err, &te) && te.Code >= 500
+	if perm {
+		m := strings.ToLower(te.Msg)
+		if strings.Contains(m, "5.4.5") || strings.Contains(m, "limit exceeded") || strings.Contains(m, "quota") || strings.Contains(m, "rate limit") {
+			perm = false
+		}
+	}
+	return &SendError{Permanent: perm, Err: err}
 }
 
 // writeMessage: header + isi (text/html alternatif) + lampiran.

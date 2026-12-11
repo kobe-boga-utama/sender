@@ -4,6 +4,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,12 +20,15 @@ type Config struct {
 	UnsubSecret   string
 	APIKeySecret  string // enkripsi salinan API key; kosong = pakai SESSION_SECRET
 
-	SMTPHost      string
-	SMTPPort      string
-	SMTPUser      string
-	SMTPPass      string
-	SMTPFrom      string
-	EmailInboxURL string // link inbox (mis. Mailpit) di UI
+	SMTPHost string
+	SMTPPort string
+	SMTPUser string
+	SMTPPass string
+	SMTPFrom string
+	// SMTPEncryption: "tls"/"starttls" (STARTTLS wajib, mis. port 587), "ssl" (TLS langsung, port 465),
+	// "none" (tanpa enkripsi, mis. Mailpit), kosong = otomatis (465 → ssl, selain itu STARTTLS bila ditawarkan)
+	SMTPEncryption string
+	EmailInboxURL  string // link inbox (mis. Mailpit) di UI
 
 	WahaURL     string // kosong = mode mock
 	WahaAPIKey  string
@@ -71,12 +75,13 @@ func Load() Config {
 		UnsubSecret:   env("UNSUBSCRIBE_SECRET", "dev-unsub-secret-change-me"),
 		APIKeySecret:  env("APIKEY_SECRET", ""),
 
-		SMTPHost:      env("SMTP_HOST", "127.0.0.1"), // mailpit (lerd)
-		SMTPPort:      env("SMTP_PORT", "1025"),
-		SMTPUser:      env("SMTP_USER", ""),
-		SMTPPass:      env("SMTP_PASS", ""),
-		SMTPFrom:      env("SMTP_FROM", "Sender <noreply@sender.test>"),
-		EmailInboxURL: env("EMAIL_INBOX_URL", ""),
+		SMTPHost:       env("SMTP_HOST", "127.0.0.1"), // mailpit (lerd)
+		SMTPPort:       env("SMTP_PORT", "1025"),
+		SMTPUser:       env("SMTP_USER", ""),
+		SMTPPass:       env("SMTP_PASSWORD", env("SMTP_PASS", "")),
+		SMTPFrom:       env("SMTP_FROM", ""),
+		SMTPEncryption: strings.ToLower(strings.TrimSpace(env("SMTP_ENCRYPTION", ""))),
+		EmailInboxURL:  env("EMAIL_INBOX_URL", ""),
 
 		WahaURL:     env("WAHA_URL", ""),
 		WahaAPIKey:  env("WAHA_API_KEY", ""),
@@ -105,6 +110,13 @@ func Load() Config {
 
 		MessageTTL:        time.Duration(envInt("MESSAGE_TTL_DAYS", 7)) * 24 * time.Hour,
 		RetentionInterval: time.Duration(max(1, envInt("RETENTION_INTERVAL_MIN", 60))) * time.Minute,
+	}
+	// pengirim bawaan: akun SMTP (Gmail dkk. menulis ulang From yang bukan milik akun)
+	if c.SMTPFrom == "" {
+		c.SMTPFrom = "Sender <noreply@sender.test>"
+		if strings.Contains(c.SMTPUser, "@") {
+			c.SMTPFrom = "Sender <" + c.SMTPUser + ">"
+		}
 	}
 	// link unduhan lampiran tidak boleh hidup lebih lama dari pesannya (file dihapus bersama pesan)
 	if c.MessageTTL > 0 && c.FileLinkTTL > c.MessageTTL {
