@@ -1,37 +1,160 @@
 # Sender — Broadcast Notification WA & Email
 
-Implementasi PRD (MVP, FR-01…FR-12 + opt-out, cancel, retry dari fase 2). Go + SQLite (WAL) + Svelte/Tailwind.
+Layanan broadcast notifikasi **WhatsApp** (via [WAHA](https://waha.devlike.pro/)) dan **Email** (SMTP) dengan API,
+antrean, retry, opt-out, template, lampiran file, dan dashboard web.
+Implementasi PRD (MVP, FR-01…FR-12 + opt-out, cancel, retry dari fase 2).
 
-## Jalankan (lokal)
+**Stack:** Go 1.27 (`net/http`, tanpa framework) · SQLite (WAL, migrasi berversi) · UI Svelte 5 + Tailwind 4 (Vite),
+di-embed ke binary · nginx + WAHA (GOWS) lewat Docker Compose.
+
+## Arsitektur
+
+```
+klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
+                                                             ├─ SQLite (data/sender.db + files/)
+                           worker (antrean WA & email) ──────┘
+                              │                 │
+                              ▼                 ▼
+                     WAHA (WhatsApp)        SMTP (Mailpit / server email)
+```
+
+- **producer** — REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
+- **worker** — mengambil delivery dari antrean, mengirim WA (jeda acak `WA_MIN_DELAY_SEC`–`WA_MAX_DELAY_SEC`,
+  batas harian per sesi) dan email (`EMAIL_RATE_PER_SEC`, `EMAIL_WORKERS`), retry dengan backoff
+  (`MAX_ATTEMPTS`), serta worker retensi.
+- Satu binary `sender`, mode: `sender` (= `all`, producer + worker), `sender producer`, `sender worker`
+  (berbagi file SQLite yang sama, jadi harus satu host).
+
+### Struktur repo
+
+| Path | Isi |
+|---|---|
+| `cmd/sender/` | entrypoint & CLI (`all`/`producer`/`worker`, `apikey`, `seed`, `reset`) |
+| `internal/api/` | HTTP handler: messages, templates, files, uploads, UI, webhook |
+| `internal/worker/` | pemrosesan antrean, retry, retensi |
+| `internal/provider/` | WAHA, mock WA, SMTP, lampiran, token/URL bertanda tangan |
+| `internal/store/` | akses SQLite, migrasi (`migrations/NNNN_*.sql`), enkripsi API key, seed |
+| `internal/validate/` | validasi & normalisasi nomor/email, render isi |
+| `internal/config/` | konfigurasi dari environment |
+| `web/` | UI Svelte (`ui/`), `public/openapi.json`, halaman `/docs/` (Scalar) |
+| `deploy/nginx.conf` | reverse proxy (dipakai docker compose) |
+
+## Menjalankan lokal
+
+Butuh Go 1.27+ dan Node 22+.
 
 ```bash
-make build
-WA_MIN_DELAY_SEC=0 WA_MAX_DELAY_SEC=0 ./bin/sender     # producer + worker + UI di :8080
+cp .env.example .env          # sesuaikan; binary otomatis membaca .env (env yang sudah di-set lebih diutamakan)
+make dev                      # go run, WA mock, jeda WA 0 detik → http://localhost:8080
+# atau build penuh (UI + binary):
+make build && ./bin/sender
 ```
-- UI: http://localhost:10000 (port dari `.env`) (login default `admin` / `admin`, ganti via `ADMIN_USER`/`ADMIN_PASS`)
-- Email → **Mailpit lerd** (`127.0.0.1:1025`); lihat hasil di http://localhost:8025
-- `WAHA_URL` kosong ⇒ WA memakai **mock** (nomor berakhiran `0000` gagal permanen, `9999` gagal sementara → uji retry; ack delivered/read disimulasikan).
-- API key pertama dicetak di log saat start. Kelola di web UI (menu **API Key**, ada tombol salin; key disimpan terenkripsi dengan `APIKEY_SECRET` — jangan ganti secret ini) atau CLI:
-  - `make docker-apikey NAME=crm` · `make docker-apikey-list` · `make docker-apikey-revoke KEY=crm` (KEY = nama atau id; key yang dicabut langsung dihapus permanen)
-  - lokal: `make apikey NAME=…` / `apikey-list` / `apikey-revoke KEY=…`, atau `sender apikey create|list|revoke`
-- Kosongkan semua message & antrean (API key & opt-out tetap): `make reset` (lokal) / `make docker-reset` (stack docker)
-- Skema DB ada di `internal/store/migrations/NNNN_*.sql`; perubahan skema = tambah file baru, versi tercatat di tabel `schema_migrations`
-- Spesifikasi API (OpenAPI 3): [`web/public/openapi.json`](web/public/openapi.json), disajikan di `/openapi.json`; dokumentasi interaktif (Scalar, tanpa CDN) di `/docs/`
-- Mode terpisah: `sender producer` dan `sender worker` (SQLite sama, satu host).
-- Dev UI: `cd web && npm run dev` (proxy ke :8080).
+
+- UI: http://localhost:8080 (`SENDER_ADDR`, default `:8080`). Login default `admin` / `admin` (ganti via `ADMIN_USER`/`ADMIN_PASS`).
+- Dev UI dengan hot-reload: `cd web && npm run dev` → http://localhost:5173 (proxy `/api` ke :8080).
+- Email lokal → Mailpit (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`); lihat hasil di http://localhost:8025
+  (`EMAIL_INBOX_URL` memunculkan link inbox di UI). Catatan: `.env.example` memakai host docker `lerd-mailpit`.
+- `WAHA_URL` kosong ⇒ WA memakai **mock**: nomor berakhiran `0000` gagal permanen, `9999` gagal sementara
+  (uji retry); ack delivered/read disimulasikan.
+- API key pertama dicetak di log saat start (hanya sekali).
+- Test: `make test`.
+
+### Perintah Make
+
+| Target | Keterangan |
+|---|---|
+| `make dev` | jalankan dari source, WA mock, tanpa jeda WA |
+| `make build` / `make run` | build UI + binary ke `bin/sender` / build lalu jalankan |
+| `make ui` | `npm install && npm run build` di `web/` |
+| `make test` | `go test ./...` |
+| `make reset` / `make docker-reset` | hapus semua message, delivery, event & antrean (API key, template & opt-out tetap) |
+| `make seed` / `make seed-clear` | isi / hapus data demo statistik dashboard (24 jam terakhir, `SEED_TZ`, default `Asia/Jakarta`; tidak mengirim apa pun) |
+| `make docker-seed` / `make docker-seed-clear` | sama, di stack docker |
+| `make apikey NAME=crm` / `apikey-list` / `apikey-revoke KEY=crm` | kelola API key (lokal) |
+| `make docker-apikey NAME=…` / `docker-apikey-list` / `docker-apikey-revoke KEY=…` | kelola API key (docker) |
+| `make docker-up` / `docker-down` / `docker-logs` / `docker-build` | kelola stack docker compose |
+
+### API key
+
+Semua endpoint `/api/v1` memakai header `X-Api-Key`. Kelola di UI (menu **API Key**, ada tombol salin) atau CLI
+`sender apikey create <nama> | list | revoke <id|nama>`. Key baru hanya tampil sekali di CLI; salinannya disimpan
+terenkripsi dengan `APIKEY_SECRET` (kosong = `SESSION_SECRET`) agar bisa disalin ulang dari UI —
+**jangan ganti secret ini setelah dipakai**. Key yang dicabut langsung dihapus permanen.
+
+## Deploy dengan Docker Compose
+
+```bash
+cp .env.example .env                     # isi semua secret & PUBLIC_URL
+docker network create main-network       # network eksternal yang dipakai compose (sekali saja)
+make docker-up                           # nginx + producer + worker + waha
+```
+
+- Akses lewat nginx di `http://localhost:${NGINX_PORT}` (default **3035**); `PUBLIC_URL` harus alamat yang bisa dibuka
+  penerima (dipakai untuk link unsubscribe & link unduhan lampiran).
+- Data SQLite & file di volume `sender-data` (`/data`); sesi & media WAHA di `./sessions` dan `./media`.
+- `docker-compose.override.yml` menambahkan network `lerd` agar producer/worker bisa menjangkau `lerd-mailpit`.
+- WAHA: dashboard & Swagger dimatikan, port tidak dibuka. Tambah/hapus sesi, scan QR, dan kirim tes dilakukan dari
+  halaman **Layanan** di UI Sender. WAHA mengirim event `message.ack` & `message` langsung ke
+  `http://producer:8080/webhooks/waha` (HMAC SHA-512 dengan `WAHA_WEBHOOK_SECRET`); `/webhooks/` diblokir di nginx.
+- Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
+
+## Konfigurasi
+
+Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing-masing):
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `SENDER_ADDR` | `:8080` | alamat listen producer |
+| `SENDER_DB` | `data/sender.db` | file SQLite (docker: `/data/sender.db`) |
+| `PUBLIC_URL` | `http://localhost:8080` | URL publik (unsubscribe, link unduhan) |
+| `DEFAULT_COUNTRY_CODE` | `62` | nomor lokal `08xx` → `628xx` |
+| `ADMIN_USER` / `ADMIN_PASS` | `admin` / `admin` | login UI |
+| `SESSION_SECRET`, `UNSUBSCRIBE_SECRET`, `APIKEY_SECRET` | dev value | **wajib diganti** di produksi |
+| `SMTP_HOST` / `SMTP_PORT` | `127.0.0.1` / `1025` | server SMTP |
+| `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | – / – / `Sender <noreply@sender.test>` | autentikasi & pengirim |
+| `EMAIL_INBOX_URL` | – | link inbox (mis. Mailpit) di UI |
+| `WAHA_URL` | – (mock) | URL WAHA (docker: `http://waha:3000`) |
+| `WAHA_API_KEY` / `WAHA_WEBHOOK_SECRET` | – | API key WAHA & secret HMAC webhook |
+| `WAHA_SESSION` | `default` | sesi WA bawaan |
+| `WA_MIN_DELAY_SEC` / `WA_MAX_DELAY_SEC` | `3` / `8` | jeda acak antar pesan WA |
+| `WA_DAILY_LIMIT` | `500` | batas WA per sesi per hari (bisa diubah dari UI, tersimpan di DB) |
+| `EMAIL_RATE_PER_SEC` / `EMAIL_WORKERS` | `10` / `4` | laju & paralelisme email |
+| `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
+| `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
+| `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
 
 ## API
+
+Spesifikasi lengkap (OpenAPI 3): [`web/public/openapi.json`](web/public/openapi.json), disajikan di `/openapi.json`;
+dokumentasi interaktif (Scalar, tanpa CDN) di `/docs/`. Contoh di bawah memakai `BASE=http://localhost:8080`
+(lokal) atau `http://localhost:3035` (docker/nginx).
+
 ```bash
-curl -X POST localhost:8080/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: order-123" -d '{
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: order-123" -d '{
   "channels":["wa","email"], "subject":"Pesanan {{order}} dikirim", "body":"Halo {{nama}}, {{order}} dikirim.",
   "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id","vars":{"order":"INV-123"}}]}'
 ```
-`GET /api/v1/messages[/{id}[/deliveries]]`, `POST /api/v1/messages/{id}/cancel`, `POST /api/v1/messages/{id}/retry-failed`,
-`POST /api/v1/deliveries/{id}/retry`, `POST /webhooks/waha` (HMAC SHA-512), `GET /unsubscribe?t=…`, `GET /healthz`.
+
+| Endpoint | Keterangan |
+|---|---|
+| `POST /api/v1/messages` | buat broadcast (`Idempotency-Key` opsional) |
+| `GET /api/v1/messages[/{id}[/deliveries]]` | riwayat, detail, daftar delivery (filter `status`, `channel`) |
+| `POST /api/v1/messages/{id}/cancel` | batalkan broadcast |
+| `POST /api/v1/messages/{id}/retry-failed` | ulang semua delivery gagal |
+| `POST /api/v1/deliveries/{id}/retry` | ulang satu delivery |
+| `GET\|POST /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{id\|nama}` | template |
+| `POST /api/v1/preview` | render isi untuk satu penerima tanpa mengirim |
+| `POST /api/v1/files`, `GET /api/v1/files/limits`, `GET\|DELETE /api/v1/files/{id}`, `GET /api/v1/files/{id}/content` | lampiran |
+| `POST /api/v1/uploads`, `GET\|PATCH\|DELETE /api/v1/uploads/{id}` | unggahan bertahap (resumable) |
+| `POST /webhooks/waha` | webhook WAHA (HMAC SHA-512, header `X-Webhook-Hmac`) |
+| `GET\|POST /unsubscribe?t=…` | opt-out penerima |
+| `GET /healthz` | health check |
+
+ID memakai UUID v4.
 
 ### Template broadcast
 Isi pesan yang dipakai ulang, berlaku untuk WhatsApp **dan** Email sekaligus. Kelola di menu **Template** pada UI
-atau lewat API `GET|POST /api/v1/templates`, `GET|PUT|DELETE /api/v1/templates/{id|nama}`.
+atau lewat API `/api/v1/templates`.
 
 | Field | Keterangan |
 |---|---|
@@ -48,7 +171,7 @@ Bila `format` = `html` dan `wa_body` kosong, WhatsApp otomatis menerima versi te
 `<a href=u>t</a>` → `t (u)`, `<li>` → `• `, `<br>`/`<p>` → baris baru. Email HTML juga selalu membawa versi teks.
 
 ```bash
-curl -X POST localhost:8080/api/v1/messages -H "X-Api-Key: $KEY" -d '{
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
   "template_id":"pesanan-dikirim", "channels":["wa","email"],
   "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id","vars":{"order":"INV-123"}}]}'
 ```
@@ -61,13 +184,13 @@ Unggah dulu, lalu kirim id-nya di `attachments` (di UI: bagian **Lampiran** pada
 
 ```bash
 # multipart
-curl -H "X-Api-Key: $KEY" -F file=@laporan.pdf localhost:10000/api/v1/files          # → {"id":"01J…", ...}
+curl -H "X-Api-Key: $KEY" -F file=@laporan.pdf $BASE/api/v1/files          # → {"id":"…", ...}
 # atau body mentah (lebih hemat untuk file besar)
-curl -H "X-Api-Key: $KEY" --data-binary @video.mp4 "localhost:10000/api/v1/files?name=video.mp4"
+curl -H "X-Api-Key: $KEY" --data-binary @video.mp4 "$BASE/api/v1/files?name=video.mp4"
 
-curl -X POST localhost:10000/api/v1/messages -H "X-Api-Key: $KEY" -d '{
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
   "channels":["wa","email"], "subject":"Laporan", "body":"Halo {{nama}}, terlampir laporan.",
-  "attachments":["01J…"], "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id"}]}'
+  "attachments":["<id-file>"], "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id"}]}'
 ```
 
 - **WhatsApp:** teks menjadi caption file pertama (> 1024 karakter: dikirim terpisah lebih dulu). Foto JPG/PNG ≤ 16 MB
@@ -90,12 +213,12 @@ curl -X POST localhost:10000/api/v1/messages -H "X-Api-Key: $KEY" -d '{
 
 ```bash
 # unggahan bertahap (resumable): potongan 8 MB, bisa dilanjutkan bila putus
-ID=$(curl -s -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' localhost:10000/api/v1/uploads \
+ID=$(curl -s -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' $BASE/api/v1/uploads \
   -d "{\"name\":\"video.mp4\",\"size\":$(stat -c%s video.mp4),\"sha256\":\"$(sha256sum video.mp4 | cut -d' ' -f1)\"}" | jq -r .id)
-OFF=0                                  # setelah putus: OFF=$(curl -s -H "X-Api-Key: $KEY" localhost:10000/api/v1/uploads/$ID | jq .offset)
+OFF=0                                  # setelah putus: OFF=$(curl -s -H "X-Api-Key: $KEY" $BASE/api/v1/uploads/$ID | jq .offset)
 while :; do
   R=$(tail -c +$((OFF+1)) video.mp4 | head -c 8388608 | curl -s -X PATCH -H "X-Api-Key: $KEY" \
-      -H "Upload-Offset: $OFF" --data-binary @- localhost:10000/api/v1/uploads/$ID)
+      -H "Upload-Offset: $OFF" --data-binary @- $BASE/api/v1/uploads/$ID)
   [ "$(echo "$R" | jq .complete)" = true ] && { echo "$R" | jq -r .file.id; break; }   # → id untuk attachments
   OFF=$(echo "$R" | jq '.offset // .details.offset')
 done
@@ -105,7 +228,7 @@ done
 |---|---|---|
 | `FILE_MAX_MB` | 100 | batas per file unggahan |
 | `MAX_ATTACHMENTS` | 10 | lampiran per broadcast |
-| `WA_MAX_FILE_MB` | 100 | batas per file untuk WhatsApp |
+| `WA_MAX_FILE_MB` | 100 (`.env.example`: 5) | batas per file untuk WhatsApp |
 | `WA_FILE_AS_LINK` | true | file di atas `WA_MAX_FILE_MB` dikirim ke WA sebagai link unduhan di isi pesan (`false` = ditolak) |
 | `FILE_LINK_DAYS` | 30 | masa berlaku link unduhan (memakai `PUBLIC_URL`, jadi harus alamat yang bisa dibuka penerima) |
 | `EMAIL_MAX_ATTACH_MB` | 18 | total lampiran per email (setelah base64 ±24 MB) |
@@ -130,10 +253,21 @@ pagination bernomor; filter tersimpan di URL.
 `RETENTION_INTERVAL_MIN` menit (default 60), per batch 500. Broadcast terjadwal/diproses tidak pernah dihapus.
 Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_TTL_DAYS`.
 
-## WAHA sungguhan
-Set `WAHA_URL`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`; WAHA mengirim event `message.ack` dan `message` ke `/webhooks/waha`.
-`docker compose up` (lihat `docker-compose.yml`, `deploy/nginx.conf`). Dashboard dan Swagger WAHA dimatikan serta port WAHA tidak dibuka; tambah/hapus sesi dan scan QR dilakukan dari halaman Layanan di UI Sender.
-Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
+## UI admin
+
+| Menu | Isi |
+|---|---|
+| **Layanan** | dashboard statistik, status antrean, panel Email (tes kirim) & WhatsApp (sesi, QR, tes kirim, batas harian) |
+| **Riwayat** | daftar broadcast + filter, detail per delivery, cancel/retry |
+| **Template** | kelola template WA & email |
+| **API Key** | buat, salin, cabut API key |
+| **API Docs** | `/docs/` (Scalar) |
+| **Buat broadcast** | form broadcast: penerima, template, preview, lampiran |
+
+## Database
+
+Skema ada di `internal/store/migrations/NNNN_*.sql` dan dijalankan otomatis saat start. Perubahan skema = tambah file
+baru (jangan ubah file lama); versi yang sudah diterapkan tercatat di tabel `schema_migrations`.
 
 ## Belum dicakup
 Kontak/tag/CSV, `callback_url`, bounce, audit log (fase 2–3).
