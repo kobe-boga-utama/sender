@@ -8,7 +8,7 @@
   import MessagePreview from './MessagePreview.svelte'
   import Attachments from './Attachments.svelte'
 
-  let { tpl = '' } = $props() // #/new?tpl=<id|nama>
+  let { tpl = '', group = '', session = '', mention = '' } = $props() // #/new?tpl=<id|nama>&group=<id grup>&session=<sesi WA>&mention=<nomor;nomor|all>
 
   // ---- kanal & isi
   let wa = $state(true)
@@ -46,6 +46,7 @@
       waDefault = o.session
       waLimit = st.wa_daily_limit
       waUsed = st.wa_sent_today ?? {}
+      if (session && waSessions.some((s) => s.name === session && s.name !== waDefault)) waSession = session
     } catch {}
     try {
       templates = (await api('/api/v1/templates')).items ?? []
@@ -87,12 +88,17 @@
     }
   }
 
-  // ---- penerima: satu per baris "nama, nomor, email, var=nilai"
-  let recipientsText = $state('')
+  // ---- penerima: satu per baris "nama, nomor/id grup, email, var=nilai, mention=nomor;nomor|all"
+  // dari halaman Grup WA (#/new?group=…): langsung terisi satu baris grup, kanal WA saja
+  let recipientsText = $state(group ? `, ${group}, ` + (mention ? `, mention=${mention}` : '') : '')
+  if (group) email = false
   const phoneOk = (p) => {
     const d = p.replace(/\D/g, '')
     return d.length >= 8 && d.length <= 15
   }
+  const isGroup = (p) => /@g\.us$/i.test(p)
+  const groupOk = (p) => /^[0-9]{5,30}(-[0-9]{5,20})?@g\.us$/i.test(p)
+  const mentionOk = (m) => m.toLowerCase() === 'all' || /@lid$/i.test(m) || phoneOk(m.replace(/@(c\.us|s\.whatsapp\.net)$/i, ''))
   const mailOk = (m) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m)
 
   const parsed = $derived(
@@ -103,26 +109,40 @@
       .map(([l, line]) => {
         const [name = '', phone = '', mail = '', ...rest] = l.split(',').map((s) => s.trim())
         const vars = {}
+        let mentions = []
         for (const kv of rest) {
           const i = kv.indexOf('=')
-          if (i > 0) vars[kv.slice(0, i).trim()] = kv.slice(i + 1).trim()
+          if (i <= 0) continue
+          const k = kv.slice(0, i).trim()
+          const v = kv.slice(i + 1).trim()
+          if (k === 'mention') mentions = v.split(/[;\s]+/).filter(Boolean)
+          else vars[k] = v
         }
+        const grp = isGroup(phone)
         const issues = []
-        if (phone && !phoneOk(phone)) issues.push('nomor tidak valid')
+        if (phone && grp && !groupOk(phone)) issues.push('id grup tidak valid')
+        if (phone && !grp && !phoneOk(phone)) issues.push('nomor tidak valid')
         if (mail && !mailOk(mail)) issues.push('email tidak valid')
         if (!phone && !mail) issues.push('tanpa nomor & email')
-        return { line, name, phone, email: mail, vars, issues }
+        if (mentions.some((m) => !mentionOk(m))) issues.push('mention tidak valid')
+        if (!grp && mentions.some((m) => m.toLowerCase() === 'all')) issues.push('mention=all hanya untuk grup')
+        return { line, name, phone, group: grp, email: mail, vars, mentions, issues }
       }),
   )
-  const recipients = $derived(parsed.map(({ name, phone, email, vars }) => ({ name, phone, email, vars })))
-  const usedVars = $derived(varsOf(email ? subject : '', body, wa && waCustom ? waBody : '').filter((v) => v !== 'nama' && v !== 'name'))
+  const toRecipient = (r) => ({
+    name: r.name, email: r.email, vars: r.vars,
+    ...(r.group ? { group: r.phone } : { phone: r.phone }),
+    ...(r.mentions.length ? { mentions: r.mentions } : {}),
+  })
+  const recipients = $derived(parsed.map(toRecipient))
+  const usedVars = $derived(varsOf(email ? subject : '', body, wa && waCustom ? waBody : '').filter((v) => v !== 'nama' && v !== 'name' && v !== 'mention'))
   const stats = $derived({
-    wa: wa ? parsed.filter((r) => r.phone && phoneOk(r.phone)).length : 0,
+    wa: wa ? parsed.filter((r) => r.phone && (r.group ? groupOk(r.phone) : phoneOk(r.phone))).length : 0,
     email: email ? parsed.filter((r) => r.email && mailOk(r.email)).length : 0,
     invalid: parsed.filter((r) => r.issues.length).length,
     missingVars: usedVars.filter((v) => parsed.some((r) => !r.vars[v])),
   })
-  const recipientVars = $derived([...new Set(parsed.flatMap((r) => Object.keys(r.vars)))])
+  const recipientVars = $derived([...new Set([...parsed.flatMap((r) => Object.keys(r.vars)), ...(parsed.some((r) => r.mentions.length) ? ['mention'] : [])])])
 
   const SAMPLE = 'Budi Santoso, 081234567890, budi@contoh.id, order=INV-001\nSari Dewi, +628111222333, , order=INV-002\nTono, , tono@contoh.id, order=INV-003'
 
@@ -147,9 +167,9 @@
   $effect(() => {
     const r = current
     const recipient = r
-      ? { name: r.name, vars: r.vars }
+      ? toRecipient(r)
       : { name: 'Budi Santoso', vars: Object.fromEntries(usedVars.map((v) => [v, `[${v}]`])) }
-    const req = { channels: [wa && 'wa', email && 'email'].filter(Boolean), subject, body, format, wa_body: waCustom ? waBody : '', recipient }
+    const req = { channels: [wa && 'wa', email && 'email'].filter(Boolean), subject, body, format, wa_body: waCustom ? waBody : '', wa_session: waSession || undefined, recipient }
     previewing = true
     const t = setTimeout(async () => {
       try {
@@ -291,13 +311,18 @@
       </div>
       <div class="overflow-hidden rounded-lg border border-line focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
         <div class="flex items-center gap-3 border-b border-line bg-surface-2/50 px-3 py-1.5 font-mono text-[11px] text-ink-3">
-          <span>nama</span><span>·</span><span>nomor</span><span>·</span><span>email</span><span>·</span><span>var=nilai …</span>
+          <span>nama</span><span>·</span><span>nomor / id grup</span><span>·</span><span>email</span><span>·</span><span>var=nilai …</span><span>·</span><span>mention=…</span>
         </div>
         <textarea bind:value={recipientsText} rows="7" aria-label="Daftar penerima"
           class="block w-full resize-y bg-surface px-3 py-2.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
           placeholder={SAMPLE}></textarea>
       </div>
-      <p class="hint mt-1.5">Satu penerima per baris, kolom boleh kosong. Nomor lokal 08… otomatis menjadi 628….</p>
+      <p class="hint mt-1.5">
+        Satu penerima per baris, kolom boleh kosong. Nomor lokal 08… otomatis menjadi 628….
+        Kirim ke grup WhatsApp dengan id grup (<span class="font-mono">120363…@g.us</span>, lihat <a href="#/groups" class="text-brand hover:underline">Grup WA</a>).
+        <span class="font-mono">mention=0812…;0813…</span> menyebut anggota, <span class="font-mono">mention=all</span> semua anggota grup;
+        posisinya bisa diatur dengan <span class="font-mono">{'{{mention}}'}</span>, bila tidak ditulis ditaruh di akhir pesan.
+      </p>
 
       {#if parsed.length}
         <div class="mt-4 flex flex-wrap gap-2 text-xs">
@@ -323,9 +348,9 @@
                   <tr onclick={() => (pick = i)} class="cursor-pointer transition {pick === i ? 'bg-brand-soft/60' : 'hover:bg-surface-2/60'} {r.issues.length ? 'text-red-700 dark:text-red-300' : ''}" title={r.issues.join(', ') || 'Klik untuk pratinjau'}>
                     <td class="px-3 py-1.5 text-ink-3 tabular-nums">{r.line}</td>
                     <td class="max-w-32 truncate px-3 py-1.5 font-medium">{r.name || '—'}</td>
-                    <td class="px-3 py-1.5 font-mono {wa ? '' : 'opacity-40'}">{r.phone || '—'}</td>
+                    <td class="px-3 py-1.5 font-mono {wa ? '' : 'opacity-40'}">{#if r.group}<span class="mr-1 rounded bg-emerald-500/10 px-1 font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-300">grup</span>{/if}{r.phone || '—'}</td>
                     <td class="max-w-40 truncate px-3 py-1.5 {email ? '' : 'opacity-40'}">{r.email || '—'}</td>
-                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{Object.entries(r.vars).map(([k, v]) => `${k}=${v}`).join(' ') || '—'}</td>
+                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{[...Object.entries(r.vars).map(([k, v]) => `${k}=${v}`), ...(r.mentions.length ? [`@${r.mentions.join(' @')}`] : [])].join(' ') || '—'}</td>
                   </tr>
                 {/each}
               </tbody>

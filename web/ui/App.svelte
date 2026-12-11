@@ -10,6 +10,7 @@
   import TemplateEditor from './TemplateEditor.svelte'
   import Compose from './Compose.svelte'
   import Detail from './Detail.svelte'
+  import Groups from './Groups.svelte'
   import Dialog from './Dialog.svelte'
 
   let user = $state(null)
@@ -19,7 +20,9 @@
   function parse() {
     const [h, qs = ''] = (location.hash.replace(/^#/, '') || '/').split('?')
     const [, a, b] = h.split('/')
-    if (a === 'new') return { page: 'new', tpl: new URLSearchParams(qs).get('tpl') ?? '' }
+    const p = new URLSearchParams(qs)
+    if (a === 'new') return { page: 'new', tpl: p.get('tpl') ?? '', group: p.get('group') ?? '', session: p.get('session') ?? '', mention: p.get('mention') ?? '' }
+    if (a === 'groups') return { page: 'groups', session: p.get('session') ?? '' }
     if (a === 'templates') return b ? { page: 'template', id: b, starter: new URLSearchParams(qs).get('starter') ?? '' } : { page: 'templates' }
     if (a === 'm' && b) return { page: 'detail', id: b }
     if (a === 'history') return { page: 'list' }
@@ -61,6 +64,7 @@
         <a href="#/" class={nav(route.page === 'home')}>Layanan</a>
         <a href="#/history" class={nav(route.page === 'list' || route.page === 'detail')}>Riwayat</a>
         <a href="#/templates" class={nav(route.page === 'templates' || route.page === 'template')}>Template</a>
+        <a href="#/groups" class={nav(route.page === 'groups')}>Grup WA</a>
         <a href="#/keys" class={nav(route.page === 'keys')}>API Key</a>
         <a href="/docs/" target="_blank" rel="noopener" class={nav(false)}>API Docs</a>
       </nav>
@@ -77,7 +81,9 @@
 
   <main class="mx-auto max-w-7xl px-4 py-4">
     {#if route.page === 'new'}
-      {#key route.tpl}<Compose tpl={route.tpl} />{/key}
+      {#key route.tpl + route.group + route.mention}<Compose tpl={route.tpl} group={route.group} session={route.session} mention={route.mention} />{/key}
+    {:else if route.page === 'groups'}
+      <Groups session={route.session} />
     {:else if route.page === 'templates'}
       <TemplateList />
     {:else if route.page === 'template'}

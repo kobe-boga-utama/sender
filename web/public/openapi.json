@@ -40,6 +40,10 @@
     {
       "name": "System",
       "description": "Health check dan unsubscribe publik"
+    },
+    {
+      "name": "WhatsApp",
+      "description": "Grup WhatsApp per sesi (cache) untuk kirim ke grup dan mention."
     }
   ],
   "paths": {
@@ -1629,6 +1633,175 @@
           }
         }
       }
+    },
+    "/api/v1/wa/groups": {
+      "get": {
+        "tags": [
+          "WhatsApp"
+        ],
+        "operationId": "listWAGroups",
+        "summary": "Daftar grup WhatsApp (cache)",
+        "description": "Dibaca dari cache SQLite, bukan langsung dari WAHA. Cache diperbarui worker tiap `WA_GROUP_SYNC_MIN` menit (default 5) untuk sesi yang WORKING, atau lewat `POST /api/v1/wa/groups/sync`.",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nama sesi WAHA; kosong = sesi bawaan (`WAHA_SESSION`)."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cari di nama atau id grup."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WAGroup"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "sync": {
+                      "$ref": "#/components/schemas/GroupSync"
+                    },
+                    "auto_sync_minutes": {
+                      "type": "integer",
+                      "description": "Interval sync otomatis; 0 = nonaktif."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/wa/groups/sync": {
+      "post": {
+        "tags": [
+          "WhatsApp"
+        ],
+        "operationId": "syncWAGroups",
+        "summary": "Sync grup sekarang",
+        "description": "Mengambil ulang daftar grup sesi dari WAHA dan mengganti cache. Bila gagal, cache lama dipertahankan. Maksimal sekali per 15 detik per sesi.",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nama sesi WAHA; kosong = sesi bawaan (`WAHA_SESSION`)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "sync": {
+                      "$ref": "#/components/schemas/GroupSync"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "WAHA gagal (sesi tidak WORKING, tidak terjangkau, dll).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/wa/groups/{id}": {
+      "get": {
+        "tags": [
+          "WhatsApp"
+        ],
+        "operationId": "getWAGroup",
+        "summary": "Detail grup beserta anggota (cache)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Id grup, dengan atau tanpa `@g.us`."
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nama sesi WAHA; kosong = sesi bawaan (`WAHA_SESSION`)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WAGroup"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1786,7 +1959,7 @@
       },
       "Recipient": {
         "type": "object",
-        "description": "Minimal salah satu `phone`/`email` sesuai kanal; jika kosong untuk suatu kanal, delivery kanal itu `skipped`.",
+        "description": "Minimal salah satu `phone`/`group`/`email` sesuai kanal; jika kosong untuk suatu kanal, delivery kanal itu `skipped`.",
         "properties": {
           "name": {
             "type": "string",
@@ -1796,6 +1969,21 @@
             "type": "string",
             "description": "Nomor WA; `08…`, `+62…`, `62…` diterima.",
             "example": "081234567890"
+          },
+          "group": {
+            "type": "string",
+            "description": "WA: id grup WhatsApp tujuan (`120363…@g.us`, akhiran `@g.us` boleh dihilangkan), pengganti `phone`. Daftar grup: `GET /api/v1/wa/groups`.",
+            "example": "120363025246125486@g.us"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "WA: anggota yang di-mention, berupa nomor (`08…`/`62…`), JID (`628…@c.us`, `…@lid`), atau `all` (semua anggota grup menurut cache; hanya untuk `group`). Token `@nomor` ditaruh di `{{mention}}` bila ada di isi, selain itu ditambahkan di akhir pesan.",
+            "example": [
+              "all"
+            ]
           },
           "email": {
             "type": "string",
@@ -2017,7 +2205,7 @@
           },
           "address": {
             "type": "string",
-            "description": "Nomor E.164 tanpa `+` atau alamat email; `-` jika tanpa alamat."
+            "description": "Nomor E.164 tanpa `+` atau alamat email; `-` jika tanpa alamat. WA ke grup: id grup (`…@g.us`)."
           },
           "status": {
             "$ref": "#/components/schemas/DeliveryStatus"
@@ -2050,6 +2238,13 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "WA: JID yang di-mention."
           }
         }
       },
@@ -2316,6 +2511,10 @@
                 }
               }
             }
+          },
+          "wa_session": {
+            "type": "string",
+            "description": "Sesi WA untuk membaca cache grup saat `recipient.mentions` berisi `all`; kosong = sesi bawaan."
           }
         },
         "example": {
@@ -2468,6 +2667,85 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "WAParticipant": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "JID untuk mention.",
+            "example": "6281234567890@c.us"
+          },
+          "phone": {
+            "type": "string",
+            "example": "6281234567890"
+          },
+          "admin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WAGroup": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "example": "default"
+          },
+          "id": {
+            "type": "string",
+            "example": "120363025246125486@g.us"
+          },
+          "name": {
+            "type": "string",
+            "example": "Tim Operasional"
+          },
+          "description": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Jumlah anggota.",
+            "example": 12
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WAParticipant"
+            },
+            "description": "Hanya di `GET /api/v1/wa/groups/{id}`."
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GroupSync": {
+        "type": "object",
+        "nullable": true,
+        "description": "Status sync terakhir sesi; `null` bila belum pernah.",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Sync terakhir yang berhasil."
+          },
+          "attempted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string",
+            "description": "Error percobaan terakhir; kosong = berhasil."
+          },
+          "count": {
+            "type": "integer"
           }
         }
       }

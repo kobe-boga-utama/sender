@@ -39,7 +39,8 @@ type Server struct {
 	smtp   *provider.SMTP
 	health Health
 	ui     fs.FS
-	waha   *provider.Waha // nil = mode mock
+	waha   *provider.Waha       // nil = mode mock
+	groups provider.GroupSource // sumber sync grup WA: WAHA, atau mock bila WAHA_URL kosong
 
 	mu       sync.Mutex
 	buckets  map[string]*bucket
@@ -52,7 +53,11 @@ type bucket struct {
 }
 
 func New(cfg config.Config, st *store.Store, smtp *provider.SMTP, waha *provider.Waha, h Health, ui fs.FS, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, st: st, smtp: smtp, waha: waha, health: h, ui: ui, log: log, buckets: map[string]*bucket{}, lastTest: map[string]time.Time{}}
+	var groups provider.GroupSource = &provider.Mock{Session: cfg.WahaSession}
+	if waha != nil {
+		groups = waha
+	}
+	return &Server{cfg: cfg, st: st, smtp: smtp, waha: waha, groups: groups, health: h, ui: ui, log: log, buckets: map[string]*bucket{}, lastTest: map[string]time.Time{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -82,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/uploads/{id}", s.auth(s.getUpload))
 	m.HandleFunc("PATCH /api/v1/uploads/{id}", s.auth(s.patchUpload))
 	m.HandleFunc("DELETE /api/v1/uploads/{id}", s.auth(s.deleteUpload))
+	m.HandleFunc("GET /api/v1/wa/groups", s.auth(s.listGroups))
+	m.HandleFunc("POST /api/v1/wa/groups/sync", s.auth(s.syncGroups))
+	m.HandleFunc("GET /api/v1/wa/groups/{id}", s.auth(s.getGroup))
 	m.HandleFunc("GET /files/{id}", s.signedFile) // URL bertanda tangan untuk WAHA
 
 	// auth UI
@@ -317,7 +325,8 @@ func (s *Server) wahaWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "message", "message.any":
-		if !p.FromMe && strings.EqualFold(strings.TrimSpace(p.Body), "stop") {
+		// "stop" di grup tidak dihitung: p.From = id grup, opt-out akan memblokir seluruh grup
+		if !p.FromMe && !validate.IsGroupJID(p.From) && strings.EqualFold(strings.TrimSpace(p.Body), "stop") {
 			if num, _, ok := strings.Cut(p.From, "@"); ok && num != "" {
 				_ = s.st.AddOptOut(r.Context(), "wa", num)
 				s.log.Info("opt-out WA", "from", validate.Mask(num))
@@ -401,6 +410,14 @@ func (s *Server) spa() http.Handler {
 // wahaOverview: status server WAHA + daftar sesi untuk panel di UI.
 func (s *Server) wahaOverview(w http.ResponseWriter, r *http.Request, _ caller) {
 	out := map[string]any{"configured": s.waha != nil, "session": s.cfg.WahaSession}
+	// jumlah grup & sync terakhir per sesi (dari cache SQLite, tanpa memanggil WAHA)
+	groups := map[string]store.GroupSync{}
+	if gs, err := s.st.GroupSyncs(r.Context()); err == nil {
+		for _, g := range gs {
+			groups[g.Session] = g
+		}
+	}
+	out["groups"] = groups
 	if s.waha == nil {
 		out["mock"] = true
 		out["reachable"] = true
@@ -468,6 +485,7 @@ func (s *Server) wahaDeleteSession(w http.ResponseWriter, r *http.Request, c cal
 	name := r.PathValue("name")
 	if s.wahaSessionOp(w, r, name, func(ctx context.Context) error { return s.waha.DeleteSession(ctx, name) }) {
 		s.log.Info("sesi WAHA dihapus", "session", name, "by", c.name)
+		_ = s.st.DeleteGroupsOf(r.Context(), name)
 		writeJSON(w, 200, map[string]string{"name": name})
 	}
 }

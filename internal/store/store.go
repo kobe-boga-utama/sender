@@ -93,25 +93,26 @@ type Message struct {
 }
 
 type Delivery struct {
-	ID                string `json:"id"`
-	MessageID         string `json:"message_id"`
-	Name              string `json:"name"`
-	Channel           string `json:"channel"`
-	Address           string `json:"address"`
-	Session           string `json:"session,omitempty"` // sesi WAHA (channel wa)
-	Subject           string `json:"subject,omitempty"`
-	Format            string `json:"format,omitempty"`
-	RenderedBody      string `json:"rendered_body,omitempty"`
-	Status            string `json:"status"`
-	AttemptCount      int    `json:"attempt_count"`
-	NextAttemptAt     string `json:"next_attempt_at,omitempty"`
-	ProviderMessageID string `json:"provider_message_id,omitempty"`
-	LastError         string `json:"last_error,omitempty"`
-	SentAt            string `json:"sent_at,omitempty"`
-	DeliveredAt       string `json:"delivered_at,omitempty"`
-	ReadAt            string `json:"read_at,omitempty"`
-	CreatedAt         string `json:"created_at"`
-	PartsSent         int    `json:"parts_sent,omitempty"` // WA berlampiran: bagian yang sudah terkirim
+	ID                string   `json:"id"`
+	MessageID         string   `json:"message_id"`
+	Name              string   `json:"name"`
+	Channel           string   `json:"channel"`
+	Address           string   `json:"address"`
+	Session           string   `json:"session,omitempty"` // sesi WAHA (channel wa)
+	Subject           string   `json:"subject,omitempty"`
+	Format            string   `json:"format,omitempty"`
+	RenderedBody      string   `json:"rendered_body,omitempty"`
+	Status            string   `json:"status"`
+	AttemptCount      int      `json:"attempt_count"`
+	NextAttemptAt     string   `json:"next_attempt_at,omitempty"`
+	ProviderMessageID string   `json:"provider_message_id,omitempty"`
+	LastError         string   `json:"last_error,omitempty"`
+	SentAt            string   `json:"sent_at,omitempty"`
+	DeliveredAt       string   `json:"delivered_at,omitempty"`
+	ReadAt            string   `json:"read_at,omitempty"`
+	CreatedAt         string   `json:"created_at"`
+	PartsSent         int      `json:"parts_sent,omitempty"` // WA berlampiran: bagian yang sudah terkirim
+	Mentions          []string `json:"mentions,omitempty"`   // WA: JID yang di-mention (628…@c.us)
 
 	// diisi worker sebelum kirim (tidak disimpan)
 	Files    []File            `json:"-"`
@@ -140,8 +141,8 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 	if err != nil {
 		return err
 	}
-	st, err := tx.PrepareContext(ctx, `INSERT INTO deliveries(id,message_id,name,channel,address,session,subject,format,rendered_body,status,next_attempt_at,last_error,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	st, err := tx.PrepareContext(ctx, `INSERT INTO deliveries(id,message_id,name,channel,address,session,subject,format,rendered_body,status,next_attempt_at,last_error,created_at,mentions)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 	}
 	for _, d := range ds {
 		if _, err := st.ExecContext(ctx, d.ID, d.MessageID, d.Name, d.Channel, d.Address, d.Session, d.Subject, d.Format,
-			d.RenderedBody, d.Status, nullIf(d.NextAttemptAt), nullIf(d.LastError), d.CreatedAt); err != nil {
+			d.RenderedBody, d.Status, nullIf(d.NextAttemptAt), nullIf(d.LastError), d.CreatedAt, mentionsJSON(d.Mentions)); err != nil {
 			return err
 		}
 	}
@@ -383,7 +384,7 @@ func (s *Store) ListDeliveries(ctx context.Context, msgID, status, channel strin
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM deliveries WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,message_id,name,channel,address,session,status,attempt_count,COALESCE(next_attempt_at,''),COALESCE(provider_message_id,''),COALESCE(last_error,''),COALESCE(sent_at,''),COALESCE(delivered_at,''),COALESCE(read_at,''),created_at
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,message_id,name,channel,address,session,status,attempt_count,COALESCE(next_attempt_at,''),COALESCE(provider_message_id,''),COALESCE(last_error,''),COALESCE(sent_at,''),COALESCE(delivered_at,''),COALESCE(read_at,''),created_at,mentions
 		FROM deliveries WHERE `+where+` ORDER BY rowid LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -392,8 +393,12 @@ func (s *Store) ListDeliveries(ctx context.Context, msgID, status, channel strin
 	out := []Delivery{}
 	for rows.Next() {
 		var d Delivery
-		if err := rows.Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Status, &d.AttemptCount, &d.NextAttemptAt, &d.ProviderMessageID, &d.LastError, &d.SentAt, &d.DeliveredAt, &d.ReadAt, &d.CreatedAt); err != nil {
+		var mentions string
+		if err := rows.Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Status, &d.AttemptCount, &d.NextAttemptAt, &d.ProviderMessageID, &d.LastError, &d.SentAt, &d.DeliveredAt, &d.ReadAt, &d.CreatedAt, &mentions); err != nil {
 			return nil, 0, err
+		}
+		if mentions != "" {
+			_ = json.Unmarshal([]byte(mentions), &d.Mentions)
 		}
 		out = append(out, d)
 	}
@@ -489,6 +494,7 @@ func (s *Store) PendingSessions(ctx context.Context) ([]string, error) {
 func (s *Store) Claim(ctx context.Context, channel string, lock time.Duration, sessions []string) (*Delivery, error) {
 	now := time.Now()
 	var d Delivery
+	var mentions string
 	filter, fargs := "", []any{}
 	if sessions != nil {
 		if len(sessions) == 0 {
@@ -505,17 +511,28 @@ func (s *Store) Claim(ctx context.Context, channel string, lock time.Duration, s
 		WHERE id=(SELECT id FROM deliveries WHERE channel=? AND
 		  ((status='queued' AND next_attempt_at<=?) OR (status='sending' AND locked_until<?))`+filter+`
 		  ORDER BY next_attempt_at LIMIT 1)
-		RETURNING id,message_id,name,channel,address,session,subject,format,rendered_body,attempt_count,COALESCE(provider_message_id,''),parts_sent`,
+		RETURNING id,message_id,name,channel,address,session,subject,format,rendered_body,attempt_count,COALESCE(provider_message_id,''),parts_sent,mentions`,
 		args...).
-		Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Subject, &d.Format, &d.RenderedBody, &d.AttemptCount, &d.ProviderMessageID, &d.PartsSent)
+		Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Subject, &d.Format, &d.RenderedBody, &d.AttemptCount, &d.ProviderMessageID, &d.PartsSent, &mentions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if mentions != "" {
+		_ = json.Unmarshal([]byte(mentions), &d.Mentions)
+	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE messages SET status='processing' WHERE id=? AND status='scheduled'`, d.MessageID)
 	return &d, err
+}
+
+func mentionsJSON(m []string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }
 
 func (s *Store) MarkSent(ctx context.Context, d *Delivery, providerID string) error {

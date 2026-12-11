@@ -19,17 +19,24 @@ import (
 
 func TestWAParts(t *testing.T) {
 	files := []store.File{{Name: "a.pdf"}, {Name: "b.jpg"}}
-	p := WAParts("Halo", files)
+	p := WAParts("Halo", files, false)
 	if len(p) != 2 || p[0].caption != "Halo" || p[1].caption != "" || p[0].text != "" {
 		t.Fatalf("pendek: %+v", p)
 	}
 	long := strings.Repeat("x", WACaptionMax+1)
-	p = WAParts(long, files)
+	p = WAParts(long, files, false)
 	if len(p) != 3 || p[0].text != long || p[1].caption != "" {
 		t.Fatalf("panjang: %+v", p)
 	}
-	if p := WAParts("", files[:1]); len(p) != 1 || p[0].caption != "" {
+	if p := WAParts("", files[:1], false); len(p) != 1 || p[0].caption != "" {
 		t.Fatalf("tanpa teks: %+v", p)
+	}
+	// pesan dengan mention: teks selalu terpisah (mention hanya lewat sendText)
+	if p := WAParts("Halo @628111", files, true); len(p) != 3 || p[0].text != "Halo @628111" || p[1].caption != "" {
+		t.Fatalf("mention: %+v", p)
+	}
+	if p := WAParts("", files[:1], true); len(p) != 1 || p[0].file == nil {
+		t.Fatalf("mention tanpa teks: %+v", p)
 	}
 }
 

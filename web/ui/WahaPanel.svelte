@@ -3,6 +3,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { api } from './api.js'
   import Icon from './Icon.svelte'
+  import { relTime } from './format.js'
 
   let info = $state(null)
   let error = $state('')
@@ -227,7 +228,7 @@
   {:else if info}
     <div class="overflow-x-auto border-t border-line">
       <table class="w-full text-sm">
-        <thead class="bg-surface-2/60"><tr><th class="th">Sesi</th><th class="th">Status</th><th class="th">Akun</th><th class="th">Engine</th><th class="th"></th></tr></thead>
+        <thead class="bg-surface-2/60"><tr><th class="th">Sesi</th><th class="th">Status</th><th class="th">Akun</th><th class="th">Grup</th><th class="th">Engine</th><th class="th"></th></tr></thead>
         <tbody class="divide-y divide-line">
           {#each info.sessions as s (s.name)}
             <tr>
@@ -237,6 +238,16 @@
                 {#if HINT[s.status]}<span class="ml-2 text-xs text-ink-3">{HINT[s.status]}</span>{/if}
               </td>
               <td class="td text-ink-2">{s.me || '—'}</td>
+              <td class="td whitespace-nowrap">
+                {#if info.groups?.[s.name]}
+                  {@const g = info.groups[s.name]}
+                  <a href="#/groups?session={encodeURIComponent(s.name)}" class="font-medium tabular-nums hover:text-brand hover:underline"
+                    title={g.error ? `Sync terakhir gagal: ${g.error}` : g.synced_at ? `Sync ${relTime(g.synced_at)}` : ''}>{g.count} grup</a>
+                  {#if g.error}<span class="ml-1 text-xs text-red-600 dark:text-red-400" title={g.error}>· sync gagal</span>{/if}
+                {:else}
+                  <a href="#/groups?session={encodeURIComponent(s.name)}" class="text-xs text-ink-3 hover:text-brand">belum sync</a>
+                {/if}
+              </td>
               <td class="td text-ink-3">{s.engine || info.engine || '—'}{#if settings}<span class="ml-2 tabular-nums">· {settings.wa_sent_today?.[s.name] ?? 0}/{settings.wa_daily_limit} hari ini</span>{/if}</td>
               <td class="td text-right whitespace-nowrap">
                 {#if !info.mock}
@@ -252,7 +263,7 @@
             </tr>
             {#if qrFor === s.name}
               <tr class="bg-surface-2/40">
-                <td colspan="5" class="px-4 py-3">
+                <td colspan="6" class="px-4 py-3">
                   <div class="flex flex-wrap items-center gap-4">
                     <div class="grid size-44 shrink-0 place-items-center rounded-lg border border-line bg-white p-1.5">
                       {#if qr}<img src="data:{qr.mimetype};base64,{qr.data}" alt="QR login WhatsApp untuk sesi {s.name}" class="size-full" />
@@ -273,7 +284,7 @@
             {/if}
             {#if openFor === s.name}
               <tr class="bg-surface-2/40">
-                <td colspan="5" class="px-4 py-3">
+                <td colspan="6" class="px-4 py-3">
                   <form onsubmit={(e) => sendTest(e, s.name)} class="grid gap-3 sm:grid-cols-[14rem_1fr_auto] sm:items-end">
                     <div>
                       <label class="label" for="tp-{s.name}">Nomor tujuan</label>

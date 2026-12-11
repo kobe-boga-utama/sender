@@ -40,6 +40,8 @@ type Config struct {
 	MaxRecipient int
 	APIRateLimit int // request/detik per pemanggil
 
+	WAGroupSync time.Duration // interval sync daftar grup WA per sesi ke SQLite (0 = hanya manual)
+
 	// lampiran file
 	FilesDir         string // kosong = <folder db>/files
 	FileBaseURL      string // URL producer yang bisa dijangkau WAHA untuk mengunduh lampiran
@@ -89,6 +91,7 @@ func Load() Config {
 		MaxAttempts:  envInt("MAX_ATTEMPTS", 5),
 		MaxRecipient: envInt("MAX_RECIPIENTS", 10000),
 		APIRateLimit: envInt("API_RATE_LIMIT", 200),
+		WAGroupSync:  time.Duration(max(0, envInt("WA_GROUP_SYNC_MIN", 5))) * time.Minute,
 
 		FilesDir:         env("FILES_DIR", ""),
 		FileBaseURL:      env("FILE_BASE_URL", env("PUBLIC_URL", "http://localhost:8080")),

@@ -56,6 +56,34 @@ Field `subject`/`body`/`format`/`wa_body` di request (bila diisi) menimpa isi te
 `POST /api/v1/preview` merender template/isi untuk satu penerima tanpa mengirim (juga melaporkan variabel yang kosong).
 Mengubah atau menghapus template tidak memengaruhi broadcast yang sudah dibuat (isi sudah dirender per delivery).
 
+### Grup WhatsApp & mention
+Penerima WA bisa berupa grup: isi `group` (id `120363…@g.us`, akhiran boleh dihilangkan) sebagai pengganti `phone`.
+`mentions` menyebut anggota: nomor (`0812…`, `628…`), JID (`628…@c.us`, `…@lid`), atau `all` untuk semua anggota grup.
+Token `@nomor` ditaruh di `{{mention}}` bila ada di isi, selain itu ditambahkan di akhir pesan. Mention juga bisa dipakai
+di chat pribadi. Pesan berlampiran yang memakai mention dikirim sebagai teks terpisah sebelum file (mention hanya lewat `sendText`).
+
+```bash
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
+  "channels":["wa"], "wa_session":"default", "body":"Halo {{mention}}, rapat jam 9.",
+  "recipients":[{"group":"120363025246125486@g.us","mentions":["all"]},
+                {"name":"Budi","phone":"0812345678","mentions":["0813111222"]}]}'
+```
+
+**Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali:
+worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default **5**, `0` = hanya manual).
+Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: ["all"]` memakai anggota dari cache ini.
+
+| Endpoint | Keterangan |
+|---|---|
+| `GET /api/v1/wa/groups?session=&q=` | daftar grup dari cache (tanpa anggota) + status sync terakhir |
+| `GET /api/v1/wa/groups/{id}?session=` | detail grup beserta anggota (id untuk mention, nomor, admin) |
+| `POST /api/v1/wa/groups/sync?session=` | sync sekarang dari WAHA (maks. sekali per 15 detik per sesi) |
+
+`session` kosong = sesi bawaan. Di UI: menu **Grup WA** untuk melihat grup & anggota, sync manual, dan tombol **Kirim**
+yang membuka form broadcast dengan grup terisi. Di form broadcast, kolom nomor menerima id grup dan
+`mention=0812…;0813…` atau `mention=all`. Dalam mode mock (`WAHA_URL` kosong) tersedia dua grup contoh.
+Pesan "stop" yang dikirim di grup tidak dihitung sebagai opt-out.
+
 ### Lampiran file
 Unggah dulu, lalu kirim id-nya di `attachments` (di UI: bagian **Lampiran** pada form broadcast, drag & drop).
 

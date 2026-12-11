@@ -25,7 +25,7 @@ func testServer(t *testing.T) (*httptest.Server, *store.Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{MaxRecipient: 100, APIRateLimit: 1000, CountryCode: "62"}
+	cfg := config.Config{MaxRecipient: 100, APIRateLimit: 1000, CountryCode: "62", WahaSession: "default"}
 	srv := httptest.NewServer(New(cfg, st, nil, nil, nil, nil, slog.New(slog.DiscardHandler)).Handler())
 	t.Cleanup(srv.Close)
 	return srv, st, key
