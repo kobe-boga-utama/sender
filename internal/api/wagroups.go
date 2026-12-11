@@ -82,6 +82,11 @@ func (s *Server) syncGroups(w http.ResponseWriter, r *http.Request, c caller) {
 		writeErr(w, 429, "sync grup baru saja dijalankan, coba lagi sebentar", nil)
 		return
 	}
+	if m, mock := s.groups.(*provider.Mock); mock && m.Session != "" && sess != m.Session {
+		s.mu.Unlock()
+		writeErr(w, 404, "sesi "+sess+" tidak ada (mode mock hanya punya sesi "+m.Session+")", nil)
+		return
+	}
 	s.lastTest[key] = time.Now()
 	s.mu.Unlock()
 
@@ -90,6 +95,10 @@ func (s *Server) syncGroups(w http.ResponseWriter, r *http.Request, c caller) {
 	n, err := provider.SyncGroups(ctx, s.groups, s.st, sess)
 	sync, _ := s.st.GroupSyncOf(r.Context(), sess)
 	if err != nil {
+		// gagal tidak memakai jatah cooldown: pengguna boleh langsung mencoba lagi
+		s.mu.Lock()
+		delete(s.lastTest, key)
+		s.mu.Unlock()
 		s.log.Warn("sync grup manual gagal", "session", sess, "by", c.name, "err", err)
 		writeErr(w, 502, "sync grup gagal: "+err.Error(), map[string]any{"sync": sync})
 		return
@@ -100,6 +109,7 @@ func (s *Server) syncGroups(w http.ResponseWriter, r *http.Request, c caller) {
 
 // waTarget menentukan alamat WA penerima (nomor atau grup) dan JID yang di-mention.
 // "all" di mentions = semua anggota grup menurut cache. name = nama grup dari cache (bila ada).
+// Nomor yang sudah opt-out (STOP) tidak ikut di-mention.
 func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (addr string, mentions []string, name string, errs []fieldErr) {
 	bad := func(f, m string) { errs = append(errs, fieldErr{-1, f, m}) }
 	group := strings.TrimSpace(rc.Group)
@@ -128,6 +138,10 @@ func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (ad
 	}
 	seen := map[string]bool{}
 	add := func(j string) {
+		if validate.IsUserJID(j) && s.st.OptedOut(ctx, "wa", validate.JIDUser(j)) {
+			seen[j] = true
+			return
+		}
 		if !seen[j] {
 			seen[j] = true
 			mentions = append(mentions, j)
@@ -144,6 +158,9 @@ func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (ad
 				bad("mentions", "grup "+addr+" belum ada di cache sesi "+session+": sync grup dulu (POST /api/v1/wa/groups/sync)")
 			} else {
 				for _, p := range cached.Participants {
+					if p.Phone != "" && s.st.OptedOut(ctx, "wa", p.Phone) {
+						continue // anggota ber-LID: nomor dari cache dipakai untuk cek opt-out
+					}
 					add(p.ID)
 				}
 			}
@@ -158,16 +175,21 @@ func (s *Server) waTarget(ctx context.Context, session string, rc recipient) (ad
 	return
 }
 
-// waVars: variabel untuk render WA; {{mention}} = daftar "@nomor" yang di-mention.
-func waVars(vars map[string]string, mentions []string) map[string]string {
-	if len(mentions) == 0 {
+// waVars: variabel untuk render WA; {{mention}} = daftar "@nomor" yang di-mention,
+// {{nama}}/{{name}} = name (mis. nama grup dari cache) bila penerima tidak memberi nama.
+func waVars(vars map[string]string, mentions []string, name string) map[string]string {
+	fillName := name != "" && strings.TrimSpace(vars["nama"]) == "" && strings.TrimSpace(vars["name"]) == ""
+	if len(mentions) == 0 && !fillName {
 		return vars
 	}
 	out := make(map[string]string, len(vars)+1)
 	for k, v := range vars {
 		out[k] = v
 	}
-	if _, set := out["mention"]; !set {
+	if fillName {
+		out["nama"], out["name"] = name, name
+	}
+	if _, set := out["mention"]; !set && len(mentions) > 0 {
 		out["mention"] = validate.MentionText(mentions)
 	}
 	return out

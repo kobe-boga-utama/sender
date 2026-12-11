@@ -96,9 +96,18 @@
     const d = p.replace(/\D/g, '')
     return d.length >= 8 && d.length <= 15
   }
-  const isGroup = (p) => /@g\.us$/i.test(p)
-  const groupOk = (p) => /^[0-9]{5,30}(-[0-9]{5,20})?@g\.us$/i.test(p)
-  const mentionOk = (m) => m.toLowerCase() === 'all' || /@lid$/i.test(m) || phoneOk(m.replace(/@(c\.us|s\.whatsapp\.net)$/i, ''))
+  // id grup sama seperti validate.NormalizeGroup: "120363…@g.us", atau tanpa akhiran bila jelas bukan nomor
+  // (lebih dari 15 digit atau bentuk lama "628…-1600000000")
+  const isGroup = (p) => /@g\.us$/i.test(p) || /^[0-9]{16,30}$/.test(p) || /^[0-9]{5,30}-[0-9]{5,20}$/.test(p)
+  const groupOk = (p) => /^[0-9]{5,30}(-[0-9]{5,20})?(@g\.us)?$/i.test(p)
+  // sama seperti validate.NormalizeMention: "@" di depan boleh; domain hanya c.us / s.whatsapp.net / lid
+  const mentionOk = (m) => {
+    const v = m.trim().toLowerCase().replace(/^@/, '')
+    if (v === 'all' || /^[0-9]{5,30}@lid$/.test(v)) return true
+    const at = v.indexOf('@')
+    if (at >= 0 && !['c.us', 's.whatsapp.net'].includes(v.slice(at + 1))) return false
+    return phoneOk(at >= 0 ? v.slice(0, at) : v)
+  }
   const mailOk = (m) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m)
 
   const parsed = $derived(
@@ -350,7 +359,7 @@
                     <td class="max-w-32 truncate px-3 py-1.5 font-medium">{r.name || '—'}</td>
                     <td class="px-3 py-1.5 font-mono {wa ? '' : 'opacity-40'}">{#if r.group}<span class="mr-1 rounded bg-emerald-500/10 px-1 font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-300">grup</span>{/if}{r.phone || '—'}</td>
                     <td class="max-w-40 truncate px-3 py-1.5 {email ? '' : 'opacity-40'}">{r.email || '—'}</td>
-                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{[...Object.entries(r.vars).map(([k, v]) => `${k}=${v}`), ...(r.mentions.length ? [`@${r.mentions.join(' @')}`] : [])].join(' ') || '—'}</td>
+                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{[...Object.entries(r.vars).map(([k, v]) => `${k}=${v}`), ...(r.mentions.length ? [r.mentions.map((m) => '@' + m.replace(/^@/, '')).join(' ')] : [])].join(' ') || '—'}</td>
                   </tr>
                 {/each}
               </tbody>

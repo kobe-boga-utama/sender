@@ -593,6 +593,23 @@ func (s *Store) SentBySession(ctx context.Context, channel string, since time.Ti
 
 var rank = map[string]int{"queued": 0, "sending": 1, "sent": 2, "delivered": 3, "read": 4}
 
+// ackShortID mengambil id pesan dari id WhatsApp berseri: "true_<chat>_<msgid>" atau, di grup,
+// "true_<grup>@g.us_<msgid>_<peserta>". Segmen terakhir di grup adalah JID peserta (sama untuk
+// semua pesan dari akun itu), jadi yang dipakai selalu segmen ketiga.
+func ackShortID(providerID string) string {
+	parts := strings.Split(providerID, "_")
+	if len(parts) >= 3 && (parts[0] == "true" || parts[0] == "false") {
+		return parts[2]
+	}
+	if strings.Contains(providerID, "@") {
+		return providerID // bentuk tak dikenal yang memuat JID: jangan tebak dari segmen terakhir
+	}
+	if i := strings.LastIndex(providerID, "_"); i >= 0 {
+		return providerID[i+1:]
+	}
+	return providerID
+}
+
 // Ack memperbarui status dari event provider (hanya maju; failed hanya dari sending/sent).
 func (s *Store) Ack(ctx context.Context, providerID, status, raw string) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -601,15 +618,13 @@ func (s *Store) Ack(ctx context.Context, providerID, status, raw string) (bool, 
 	}
 	defer tx.Rollback()
 	var id, cur, mid string
-	short := providerID
-	if i := strings.LastIndex(providerID, "_"); i >= 0 {
-		short = providerID[i+1:]
-	}
+	short := ackShortID(providerID)
 	err = tx.QueryRowContext(ctx, `SELECT id,status,message_id FROM deliveries WHERE provider_message_id=? LIMIT 1`, providerID).Scan(&id, &cur, &mid)
-	if errors.Is(err, sql.ErrNoRows) && short != providerID && short != "" {
+	if errors.Is(err, sql.ErrNoRows) && short != "" && !strings.Contains(short, "@") {
 		// WAHA bisa mengirim id panjang (true_628..@c.us_XXXX) vs id pendek di respons kirim
-		err = tx.QueryRowContext(ctx, `SELECT id,status,message_id FROM deliveries WHERE provider_message_id=? OR provider_message_id LIKE ? ESCAPE '\' LIMIT 1`,
-			short, "%\\_"+strings.NewReplacer("%", "", "_", "").Replace(short)).Scan(&id, &cur, &mid)
+		esc := strings.NewReplacer("%", "", "_", "").Replace(short)
+		err = tx.QueryRowContext(ctx, `SELECT id,status,message_id FROM deliveries WHERE provider_message_id=? OR provider_message_id LIKE ? ESCAPE '\' OR provider_message_id LIKE ? ESCAPE '\' LIMIT 1`,
+			short, "%\\_"+esc, "%\\_"+esc+"\\_%").Scan(&id, &cur, &mid)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

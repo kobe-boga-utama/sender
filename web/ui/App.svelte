@@ -81,7 +81,7 @@
 
   <main class="mx-auto max-w-7xl px-4 py-4">
     {#if route.page === 'new'}
-      {#key route.tpl + route.group + route.mention}<Compose tpl={route.tpl} group={route.group} session={route.session} mention={route.mention} />{/key}
+      {#key [route.tpl, route.group, route.session, route.mention].join('|')}<Compose tpl={route.tpl} group={route.group} session={route.session} mention={route.mention} />{/key}
     {:else if route.page === 'groups'}
       <Groups session={route.session} />
     {:else if route.page === 'templates'}

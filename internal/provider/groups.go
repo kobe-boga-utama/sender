@@ -32,6 +32,14 @@ func SyncGroups(ctx context.Context, src GroupSource, st *store.Store, session s
 		_ = st.RecordGroupSyncError(context.WithoutCancel(ctx), session, err.Error())
 		return 0, err
 	}
+	if len(gs) == 0 {
+		// sesi yang baru tersambung bisa membalas [] selagi data masih dimuat: jangan hapus cache yang ada
+		if old, err := st.ListGroups(ctx, session, ""); err == nil && len(old) > 0 {
+			err := fmt.Errorf("WAHA mengembalikan 0 grup (sesi mungkin masih memuat); cache %d grup dipertahankan", len(old))
+			_ = st.RecordGroupSyncError(context.WithoutCancel(ctx), session, err.Error())
+			return 0, err
+		}
+	}
 	if err := st.ReplaceGroups(ctx, session, gs); err != nil {
 		return 0, err
 	}
@@ -196,6 +204,9 @@ func jid(v any) string {
 func (m *Mock) Groups(_ context.Context, session string) ([]store.WAGroup, error) {
 	if session == "" {
 		return nil, errors.New("mock: sesi kosong")
+	}
+	if m.Session != "" && session != m.Session {
+		return nil, fmt.Errorf("mock: sesi %q tidak ada", session)
 	}
 	p := func(phone string, admin bool) store.WAParticipant {
 		return store.WAParticipant{ID: phone + "@c.us", Phone: phone, Admin: admin}

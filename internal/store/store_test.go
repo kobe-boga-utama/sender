@@ -119,3 +119,49 @@ func TestSentBySession(t *testing.T) {
 		t.Fatalf("got %v %v", got, err)
 	}
 }
+
+// ack di grup memakai id "true_<grup>@g.us_<msgid>_<pengirim>": segmen terakhir sama untuk semua pesan
+// dari akun itu, jadi tidak boleh dipakai untuk mencocokkan delivery lain.
+func TestAckGroupMessageIDs(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := Now()
+	m := &Message{ID: "m1", Source: "api", Channels: []string{"wa"}, Body: "b", Format: "text", Status: "processing", CreatedAt: now}
+	ds := []Delivery{
+		{ID: "d1", MessageID: "m1", Channel: "wa", Address: "120363000000000001@g.us", RenderedBody: "b", Status: "queued", NextAttemptAt: now, CreatedAt: now},
+		{ID: "d2", MessageID: "m1", Channel: "wa", Address: "120363000000000002@g.us", RenderedBody: "b", Status: "queued", NextAttemptAt: now, CreatedAt: now},
+	}
+	if err := st.CreateMessage(ctx, m, ds); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	d1, _ := st.Claim(ctx, "wa", time.Minute, nil)
+	d2, _ := st.Claim(ctx, "wa", time.Minute, nil)
+	if d1 == nil || d2 == nil {
+		t.Fatal("claim")
+	}
+	st.MarkSent(ctx, d1, "true_120363000000000001@g.us_AAA_628999@c.us")
+	st.MarkSent(ctx, d2, "CCC")
+
+	if ok, _ := st.Ack(ctx, "true_120363000000000009@g.us_BBB_628999@c.us", "read", "{}"); ok {
+		t.Fatal("ack pesan lain dari akun yang sama tidak boleh cocok")
+	}
+	if ok, _ := st.Ack(ctx, "true_120363000000000002@g.us_CCC_628999@c.us", "delivered", "{}"); !ok {
+		t.Fatal("id pendek harus cocok dengan id panjang grup")
+	}
+	if ok, _ := st.Ack(ctx, "AAA", "delivered", "{}"); !ok {
+		t.Fatal("id pendek harus cocok dengan id panjang yang tersimpan")
+	}
+	got, _, _ := st.ListDeliveries(ctx, "m1", "", "", 10, 0)
+	for _, d := range got {
+		if d.Status != "delivered" {
+			t.Fatalf("status %s: %s", d.ID, d.Status)
+		}
+	}
+	if ackShortID("wamid_ABC") != "ABC" || ackShortID("true_628111@c.us_ABC") != "ABC" {
+		t.Fatal("ackShortID")
+	}
+}

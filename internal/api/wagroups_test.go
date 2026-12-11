@@ -104,3 +104,36 @@ func TestWebhookStopInGroupIgnored(t *testing.T) {
 		t.Fatal("stop dari chat pribadi harus opt-out")
 	}
 }
+
+func TestGroupNameOptOutAndMockSession(t *testing.T) {
+	srv, st, key := testServer(t)
+	const grp = "120363000000000001@g.us"
+	if code, _ := call(t, srv, key, "POST", "/api/v1/wa/groups/sync?session=lain", nil); code != 404 {
+		t.Fatalf("mock: sesi tak dikenal harus 404, dapat %d", code)
+	}
+	if code, _ := call(t, srv, key, "POST", "/api/v1/wa/groups/sync", nil); code != 200 {
+		t.Fatalf("sync: %d", code)
+	}
+	if err := st.AddOptOut(t.Context(), "wa", "6281200000002"); err != nil {
+		t.Fatal(err)
+	}
+	code, out := call(t, srv, key, "POST", "/api/v1/messages", map[string]any{
+		"channels": []string{"wa"}, "body": "Halo {{nama}}",
+		"recipients": []any{map[string]any{"group": grp, "mentions": []string{"all", "@081200000002"}}}})
+	if code != 202 {
+		t.Fatalf("kirim: %d %v", code, out)
+	}
+	time.Sleep(2 * time.Millisecond)
+	d, _ := st.Claim(t.Context(), "wa", time.Minute, nil)
+	if d == nil || len(d.Mentions) != 2 || d.Mentions[0] != "6281200000001@c.us" || d.Mentions[1] != "6281200000003@c.us" {
+		t.Fatalf("anggota opt-out harus dilewati: %+v", d)
+	}
+	if want := "Halo Tim Operasional\n\n@6281200000001 @6281200000003"; d.RenderedBody != want {
+		t.Fatalf("{{nama}} grup: %q", d.RenderedBody)
+	}
+	code, out = call(t, srv, key, "POST", "/api/v1/preview", map[string]any{"channels": []string{"wa"}, "body": "Halo {{nama}}",
+		"recipient": map[string]any{"group": grp}})
+	if wa, _ := out["wa"].(map[string]any); code != 200 || wa["body"] != "Halo Tim Operasional" {
+		t.Fatalf("preview: %d %v", code, out)
+	}
+}
