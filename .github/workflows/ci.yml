@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # UI di-embed ke binary: build dulu sebelum Go
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build UI
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: web/dist/index.html sesuai sumber UI
+        run: |
+          if ! git diff --quiet -- web/dist; then
+            echo "::error file=web/dist/index.html::web/dist tidak sesuai web/ui. Jalankan 'cd web && npm run build' lalu commit web/dist/index.html."
+            git diff --stat -- web/dist
+            exit 1
+          fi
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          files=$(gofmt -l cmd internal web/*.go)
+          if [ -n "$files" ]; then
+            echo "::error::File belum di-gofmt:"; echo "$files"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./cmd/... ./internal/... ./web
+      # ./... tidak dipakai: ikut memindai paket Go di web/node_modules
+      - name: go test (race)
+        run: go test -race -count=1 -timeout 5m ./cmd/... ./internal/... ./web
+      - name: go build
+        run: CGO_ENABLED=0 go build -o bin/sender ./cmd/sender
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image (tanpa push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,5 +1,6 @@
 # Sender — Broadcast Notification WA & Email
 
+[![CI](https://github.com/kobe-boga-utama/sender/actions/workflows/ci.yml/badge.svg)](https://github.com/kobe-boga-utama/sender/actions/workflows/ci.yml)
 [![Lisensi: Apache-2.0](https://img.shields.io/badge/lisensi-Apache--2.0-blue.svg)](LICENSE)
 
 Layanan broadcast notifikasi **WhatsApp** (via [WAHA](https://waha.devlike.pro/)) dan **Email** (SMTP) dengan API,
