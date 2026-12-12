@@ -15,8 +15,8 @@ Butuh Go 1.27+ dan Node 22+.
 
 ```bash
 cp .env.example .env
-make dev                      # http://localhost:8080, login sesuai ADMIN_USER/ADMIN_PASS di .env
-cd web && npm run dev         # opsional: UI hot-reload di http://localhost:5173
+make dev                      # stack dev di kontainer + hot reload → http://localhost:5173
+                              # terpisah dari produksi (docker-compose.dev.yml); hentikan dengan make dev-down
 ```
 
 Kosongkan `WAHA_URL` di `.env` untuk mode mock WhatsApp (tanpa WAHA, pesan tidak benar-benar terkirim).

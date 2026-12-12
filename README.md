@@ -119,15 +119,23 @@ Butuh Go 1.27+ dan Node 22+.
 
 ```bash
 cp .env.example .env          # sesuaikan; binary otomatis membaca .env (env yang sudah di-set lebih diutamakan)
-make dev                      # go run, WA mock, jeda WA 0 detik → http://localhost:8080
+make dev                      # semua di kontainer + hot reload → http://localhost:5173 (lihat di bawah)
 # atau build penuh (UI + binary):
 make build && ./bin/sender
 ```
 
 - **UI:** http://localhost:8080 (`SENDER_ADDR`, default `:8080`). Login default `admin` / `admin`
   (ganti via `ADMIN_USER`/`ADMIN_PASS`).
-- **Dev UI dengan hot-reload:** jalankan `cd web && npm run dev`, lalu buka http://localhost:5173
-  (proxy `/api` ke :8080).
+- **Dev dengan hot reload (`make dev`):** seluruh stack berjalan di kontainer lewat `docker-compose.dev.yml`
+  (project `sender-dev`), terpisah dari stack produksi: nama kontainer, volume database, port, dan sesi WAHA
+  sendiri, jadi `make dev` dan `make docker-up` bisa jalan bersamaan.
+  - UI dengan HMR: http://localhost:5173 (Vite, rute server diproksikan ke producer). API langsung: http://localhost:8081.
+  - Producer dan worker memakai stage `dev` di Dockerfile: source di-mount ke `/src`, dan
+    [air](https://github.com/air-verse/air) (`.air.toml`) membangun ulang saat file `*.go` berubah.
+  - WhatsApp dev memakai sesi sendiri di `./sessions-dev`; sambungkan sekali lewat menu **Layanan** (scan QR).
+    Email ke Mailpit di jaringan `lerd` (`SMTP_HOST=lerd-mailpit`), sama seperti produksi.
+  - Ctrl+C hanya berhenti mengikuti log; `make dev-logs` untuk melihat lagi, `make dev-down` untuk menghentikan.
+  - Port bisa diganti: `UI_DEV_PORT=5174 API_DEV_PORT=8082 make dev`.
 - **API key pertama** dicetak di log saat start (hanya sekali).
 - **Test:** `make test`.
 
@@ -163,7 +171,7 @@ SMTP_FROM=Nama <akun@gmail.com>
 
 | Target | Keterangan |
 |---|---|
-| `make dev` | jalankan dari source, WA mock, tanpa jeda WA |
+| `make dev` / `make dev-down` / `make dev-logs` | stack dev di kontainer dengan hot reload (UI :5173, API :8081), terpisah dari produksi / hentikan / log |
 | `make build` / `make run` | build UI + binary ke `bin/sender` / build lalu jalankan |
 | `make ui` | `npm install && npm run build` di `web/` |
 | `make test` | `go test ./...` |

@@ -1,0 +1,94 @@
+# Mode dev: semua di kontainer dengan hot reload, terpisah dari stack produksi (docker-compose.yml).
+#   make dev       → docker compose -f docker-compose.dev.yml up -d --build, lalu ikuti log
+#   make dev-down  → hentikan
+# Project, nama kontainer, volume, port, dan sesi WAHA sendiri, jadi dev dan prod bisa jalan bersamaan:
+#   UI (Vite HMR)  http://localhost:5173      API langsung  http://localhost:8081
+#   database       volume sender-dev_data     sesi WhatsApp ./sessions-dev (scan QR sekali untuk dev)
+# producer/worker: source di-mount ke /src, air membangun ulang saat *.go berubah (.air.toml).
+name: sender-dev
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-go-dev: &go-dev
+  build: { context: ., target: dev }
+  init: true
+  env_file: .env
+  volumes:
+    - ./:/src
+    - data:/data
+    - go-mod:/go/pkg/mod
+    - go-cache:/root/.cache/go-build
+  restart: unless-stopped
+  networks: [default, lerd]
+  logging: *logging
+
+services:
+  producer:
+    <<: *go-dev
+    container_name: sender-dev-producer
+    command: ["-build.args_bin", "producer"]
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_URL: http://waha:3000
+      SENDER_ADDR: :8080
+      PUBLIC_URL: http://localhost:${UI_DEV_PORT:-5173}
+    ports: ["127.0.0.1:${API_DEV_PORT:-8081}:8080"]
+
+  worker:
+    <<: *go-dev
+    container_name: sender-dev-worker
+    command: ["-build.args_bin", "worker"]
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_URL: http://waha:3000
+      PUBLIC_URL: http://localhost:${UI_DEV_PORT:-5173}
+      FILE_BASE_URL: http://producer:8080
+
+  ui:
+    container_name: sender-dev-ui
+    image: node:22-alpine
+    working_dir: /src/web
+    command: ["sh", "-c", "npm install --no-audit --no-fund && exec npm run dev -- --host 0.0.0.0"]
+    environment:
+      SENDER_API: http://producer:8080
+    ports: ["127.0.0.1:${UI_DEV_PORT:-5173}:5173"]
+    volumes:
+      - ./web:/src/web
+      - web-node-modules:/src/web/node_modules
+    depends_on: [producer]
+    init: true
+    restart: unless-stopped
+    logging: *logging
+
+  waha:
+    platform: linux/amd64
+    container_name: sender-dev-waha
+    image: devlikeapro/waha:latest
+    environment:
+      TZ: Asia/Jakarta
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WHATSAPP_HOOK_URL: http://producer:8080/webhooks/waha
+      WHATSAPP_HOOK_EVENTS: message.ack,message
+      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_WEBHOOK_SECRET}
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+    volumes:
+      - ./sessions-dev:/app/.sessions
+      - ./media-dev:/app/.media
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  lerd:
+    external: true # Mailpit (SMTP_HOST=lerd-mailpit)
+
+volumes:
+  data:
+  go-mod:
+  go-cache:
+  web-node-modules:

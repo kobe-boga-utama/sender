@@ -1,0 +1,20 @@
+# Hot reload server Go di kontainer dev (producer & worker, lihat docker-compose.dev.yml).
+# Hasil build di /tmp milik kontainer: producer dan worker tidak saling menimpa, dan tidak ada file
+# milik root di folder project. Argumen mode dikirim lewat CLI: air -build.args_bin producer
+root = "."
+tmp_dir = "/tmp/air"
+
+[build]
+  cmd = "go build -o /tmp/air/sender ./cmd/sender"
+  entrypoint = ["/tmp/air/sender"]
+  include_ext = ["go"]
+  exclude_dir = ["web/node_modules", "web/dist", "web/ui", "web/public", "bin", "tmp", "data", "media", "sessions", "deploy", ".git", ".codegraph", ".claude"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+  # SIGINT dulu agar server & worker berhenti rapi (signal.NotifyContext di main.go)
+  send_interrupt = true
+  kill_delay = "3s"
+  stop_on_error = true
+
+[log]
+  main_only = true
