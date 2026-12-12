@@ -1,0 +1,10 @@
+.git
+.env
+.codegraph
+.claude
+bin
+tmp
+data
+sessions
+media
+web/node_modules
