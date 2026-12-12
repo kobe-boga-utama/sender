@@ -23,7 +23,8 @@ export const STARTERS = [
       subject: 'Tagihan {{bulan}} jatuh tempo {{tanggal}}',
       format: 'text',
       body: 'Halo {{nama}},\n\nTagihan bulan {{bulan}} sebesar {{total}} akan jatuh tempo pada {{tanggal}}.\nMohon lakukan pembayaran sebelum tanggal tersebut.\n\nAbaikan pesan ini bila sudah membayar.',
-      wa_body: 'Halo *{{nama}}* 👋\n\nTagihan bulan {{bulan}} sebesar *{{total}}* jatuh tempo pada _{{tanggal}}_.\n\nAbaikan pesan ini bila sudah membayar. Terima kasih 🙏',
+      wa_body:
+        'Halo *{{nama}}* 👋\n\nTagihan bulan {{bulan}} sebesar *{{total}}* jatuh tempo pada _{{tanggal}}_.\n\nAbaikan pesan ini bila sudah membayar. Terima kasih 🙏',
     },
   },
   {
