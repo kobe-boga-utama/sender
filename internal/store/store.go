@@ -71,8 +71,6 @@ func Open(path string) (*Store, error) {
 	return &Store{DB: db, FilesDir: filepath.Join(filepath.Dir(path), "files")}, nil
 }
 
-// ---------- model ----------
-
 type Message struct {
 	ID          string                    `json:"id"`
 	Source      string                    `json:"source"`
@@ -129,8 +127,6 @@ type Delivery struct {
 
 var ErrNotFound = errors.New("not found")
 
-// ---------- messages ----------
-
 // CreateMessage menulis 1 message + N deliveries dalam satu transaksi.
 func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -160,6 +156,15 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 		if _, err := st.ExecContext(ctx, d.ID, d.MessageID, d.Name, d.Channel, d.Address, d.Session, d.Subject, d.Format,
 			d.RenderedBody, d.Status, nullIf(d.NextAttemptAt), nullIf(d.LastError), d.CreatedAt, mentionsJSON(d.Mentions), nullIf(d.ContactID)); err != nil {
 			return err
+		}
+	}
+	// delivery yang langsung dilewati saat dibuat (opt-out / tanpa alamat) juga mengirim delivery.skipped;
+	// diantre sebelum message.completed (dibuat RefreshMessage setelah ini) agar urutan event benar.
+	if m.CallbackURL != "" {
+		for _, d := range ds {
+			if d.Status == "skipped" {
+				s.enqueueDeliveryCallback(ctx, tx, d.ID, "delivery.skipped")
+			}
 		}
 	}
 	return tx.Commit()
@@ -248,11 +253,17 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) (*MessageList
 	for rows.Next() {
 		var st string
 		var n int
-		if rows.Scan(&st, &n) == nil {
-			out.StatusCounts[st] = n
+		if err := rows.Scan(&st, &n); err != nil {
+			rows.Close()
+			return nil, err
 		}
+		out.StatusCounts[st] = n
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 
 	if len(f.Statuses) > 0 {
 		where = append(where, "status IN (?"+strings.Repeat(",?", len(f.Statuses)-1)+")")
@@ -311,6 +322,10 @@ func (s *Store) PurgeMessages(ctx context.Context, before time.Time, batch int) 
 			if rows.Scan(&id) == nil {
 				ids = append(ids, id)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return total, err
 		}
 		rows.Close()
 		if len(ids) == 0 {
@@ -480,9 +495,6 @@ func (s *Store) RetryFailed(ctx context.Context, msgID string) (int64, error) {
 	return n, s.RefreshMessage(ctx, msgID)
 }
 
-// ---------- worker queue ----------
-
-// Claim mengklaim satu delivery siap kirim (atau yang kliamnya kedaluwarsa).
 // PendingSessions mengembalikan sesi WAHA yang masih punya delivery WA belum selesai.
 func (s *Store) PendingSessions(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT session FROM deliveries WHERE channel='wa' AND status IN ('queued','sending')`)
@@ -685,8 +697,6 @@ func (s *Store) AddEvent(ctx context.Context, deliveryID, kind, payload string) 
 	_, _ = s.DB.ExecContext(ctx, `INSERT INTO delivery_events(id,delivery_id,kind,payload,created_at) VALUES(?,?,?,?,?)`, NewID(), deliveryID, kind, payload, Now())
 }
 
-// ---------- opt-out ----------
-
 // Alasan opt-out (kolom optouts.reason).
 const (
 	OptOutUnsubscribe = "unsubscribe" // link berhenti berlangganan
@@ -710,18 +720,45 @@ func (s *Store) AddOptOut(ctx context.Context, channel, address, reason string) 
 		return err
 	}
 	var ids, mids []string
+	var iterErr error
 	for rows.Next() {
 		var id, mid string
-		if rows.Scan(&id, &mid) == nil {
-			ids, mids = append(ids, id), append(mids, mid)
+		if iterErr = rows.Scan(&id, &mid); iterErr != nil {
+			break
 		}
+		ids, mids = append(ids, id), append(mids, mid)
 	}
-	if err := rows.Close(); err != nil {
-		return err
+	if iterErr == nil {
+		iterErr = rows.Err()
+	}
+	if err := rows.Close(); err != nil && iterErr == nil {
+		iterErr = err
 	}
 	for i, id := range ids {
 		s.enqueueDeliveryCallback(ctx, s.DB, id, "delivery.skipped")
 		_ = s.RefreshMessage(ctx, mids[i])
+	}
+	if iterErr != nil {
+		// UPDATE ... RETURNING sudah menerapkan semua perubahan walau pembacaan hasilnya terputus:
+		// segarkan status semua broadcast yang punya delivery ke alamat ini yang dilewati karena opt-out,
+		// supaya tidak tertahan di 'processing' (RefreshMessage idempoten).
+		if r2, err := s.DB.QueryContext(context.WithoutCancel(ctx), `SELECT DISTINCT message_id FROM deliveries WHERE channel=? AND address=? AND status='skipped' AND last_error='opted_out'`, channel, address); err == nil {
+			var all []string
+			for r2.Next() {
+				var mid string
+				if r2.Scan(&mid) == nil {
+					all = append(all, mid)
+				}
+			}
+			if e := r2.Err(); e != nil {
+				iterErr = errors.Join(iterErr, e)
+			}
+			_ = r2.Close()
+			for _, mid := range all {
+				_ = s.RefreshMessage(context.WithoutCancel(ctx), mid)
+			}
+		}
+		return fmt.Errorf("opt-out: membaca delivery yang dilewati: %w", iterErr)
 	}
 	return nil
 }
@@ -731,8 +768,6 @@ func (s *Store) OptedOut(ctx context.Context, channel, address string) bool {
 	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM optouts WHERE channel=? AND address=?`, channel, address).Scan(&n)
 	return n > 0
 }
-
-// ---------- api keys ----------
 
 func HashKey(k string) string { h := sha256.Sum256([]byte(k)); return hex.EncodeToString(h[:]) }
 
@@ -834,8 +869,6 @@ func (s *Store) EnsureFirstAPIKey(ctx context.Context) (string, bool, error) {
 	return key, key != "", s.SetSetting(ctx, settingKeyBootstrapped, "1")
 }
 
-// ---------- ops ----------
-
 type QueueStat struct {
 	Queued        int `json:"queued"`
 	Sending       int `json:"sending"`
@@ -914,6 +947,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 		}
 		d.ByStatus[ch][st] = n
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -930,6 +967,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			return nil, err
 		}
 		d.Retrying[ch] = n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -949,6 +990,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			return nil, err
 		}
 		d.AvgSendSec[ch] = avg.Float64
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -979,6 +1024,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			d.Hourly[i].Sent = n
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -996,6 +1045,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 		if i, ok := idx[h]; ok {
 			d.Hourly[i].Failed = n
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

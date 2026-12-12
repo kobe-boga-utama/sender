@@ -15,8 +15,6 @@ import (
 	"sender/internal/store"
 )
 
-// ---------------- WhatsApp: pesan berlampiran ----------------
-
 // WACaptionMax: batas caption media WhatsApp; teks lebih panjang dikirim sebagai pesan teks tersendiri.
 const WACaptionMax = 1024
 
@@ -161,8 +159,6 @@ func (w *Waha) sendWithFiles(ctx context.Context, d *store.Delivery) (string, er
 	}
 	return last, nil
 }
-
-// ---------------- Email: lampiran MIME (streaming) ----------------
 
 // writeAttachment menulis satu part lampiran base64 langsung dari disk (tidak ditampung di memori).
 func writeAttachment(w *bufio.Writer, boundary, path string, f store.File) error {

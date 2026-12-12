@@ -66,11 +66,15 @@ type Config struct {
 	CallbackMaxAttempts  int           // percobaan per event sebelum ditandai failed
 	CallbackTimeout      time.Duration // batas waktu satu request callback
 	CallbackWorkers      int           // pengirim callback paralel
-	CallbackBlockPrivate bool          // tolak callback ke IP loopback/privat/link-local (anti-SSRF)
+	CallbackBlockPrivate bool          // tolak callback ke IP loopback/privat/link-local (anti-SSRF); default true
 
 	// audit log & bounce
 	AuditTTL     time.Duration // catatan audit lebih tua dari ini dihapus (0 = simpan selamanya)
 	BounceSecret string        // token webhook bounce (/webhooks/bounce); kosong = webhook nonaktif
+
+	// TrustedProxies: IP, CIDR, atau hostname proxy (mis. "nginx") yang boleh menentukan IP klien lewat
+	// X-Real-IP / X-Forwarded-For. Kosong = header itu diabaikan, IP = alamat peer.
+	TrustedProxies []string
 }
 
 func Load() Config {
@@ -126,10 +130,12 @@ func Load() Config {
 		CallbackMaxAttempts:  max(1, envInt("CALLBACK_MAX_ATTEMPTS", 8)),
 		CallbackTimeout:      time.Duration(max(1, envInt("CALLBACK_TIMEOUT_SEC", 10))) * time.Second,
 		CallbackWorkers:      max(1, envInt("CALLBACK_WORKERS", 2)),
-		CallbackBlockPrivate: env("CALLBACK_BLOCK_PRIVATE", "false") == "true",
+		CallbackBlockPrivate: env("CALLBACK_BLOCK_PRIVATE", "true") != "false",
 
 		AuditTTL:     time.Duration(max(0, envInt("AUDIT_TTL_DAYS", 90))) * 24 * time.Hour,
 		BounceSecret: env("BOUNCE_WEBHOOK_SECRET", ""),
+
+		TrustedProxies: splitList(env("TRUSTED_PROXIES", "")),
 	}
 	// pengirim bawaan: akun SMTP (Gmail dkk. menulis ulang From yang bukan milik akun)
 	if c.SMTPFrom == "" {
@@ -157,4 +163,15 @@ func envInt(k string, d int) int {
 		return v
 	}
 	return d
+}
+
+// splitList: "a, b,,c" -> [a b c]
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

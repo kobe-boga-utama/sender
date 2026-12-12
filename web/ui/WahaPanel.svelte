@@ -25,19 +25,19 @@
   })
 
   const STYLE = {
-    WORKING: 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300',
-    SCAN_QR_CODE: 'bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-300',
-    STARTING: 'bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300',
-    STOPPED: 'bg-slate-500/10 text-slate-600 ring-slate-500/20 dark:text-slate-300',
-    FAILED: 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-300',
+    WORKING: 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/20',
+    SCAN_QR_CODE: 'bg-amber-400/10 text-amber-300 ring-amber-400/20',
+    STARTING: 'bg-cyan-400/10 text-cyan-300 ring-cyan-400/20',
+    STOPPED: 'bg-white/5 text-ink-2 ring-white/10',
+    FAILED: 'bg-red-400/10 text-red-300 ring-red-400/20',
   }
   const HINT = {
-    SCAN_QR_CODE: 'Perlu scan QR — klik Hubungkan',
-    FAILED: 'Sesi gagal — worker WA berhenti mengirim',
-    STOPPED: 'Sesi berhenti — worker WA berhenti mengirim',
+    SCAN_QR_CODE: 'Perlu scan QR. Ketuk Hubungkan.',
+    FAILED: 'Sesi gagal, worker WA berhenti mengirim.',
+    STOPPED: 'Sesi berhenti, worker WA berhenti mengirim.',
   }
 
-  // ---- kelola sesi: tambah, hapus, hubungkan (scan QR) — semua lewat API Sender, WAHA tidak dibuka ke luar
+  // kelola sesi: tambah, hapus, hubungkan (scan QR) — semua lewat API Sender, WAHA tidak dibuka ke luar
   let adding = $state(false)
   let newName = $state('')
   let manageBusy = $state('') // nama sesi / '+' yang sedang diproses
@@ -126,7 +126,7 @@
     }, 5000)
   }
   onDestroy(() => clearInterval(qrTimer))
-  // ---- tes kirim per sesi: langsung lewat WAHA, hasil tampil per sesi
+  // tes kirim per sesi: langsung lewat WAHA, hasil tampil per sesi
   let openFor = $state('') // nama sesi yang form tesnya terbuka
   let phone = $state('')
   let text = $state('Tes pesan dari Sender. Abaikan jika tidak merasa meminta.')
@@ -148,7 +148,7 @@
     }
   }
 
-  // ---- batas harian WA (per sesi)
+  // batas harian WA (per sesi)
   let settings = $state(null)
   let limitInput = $state(500)
   let limitBusy = $state(false)
@@ -180,54 +180,53 @@
     }
   }
 
-  const dot = (ok) => (ok ? 'bg-emerald-500' : 'bg-red-500')
+  const dot = (ok) => (ok ? 'bg-emerald-400' : 'bg-red-400')
 </script>
 
 <!-- dirender di dalam grid Layanan: baris pengaturan WA (lebar penuh) lalu satu card per sesi -->
 <div class="col-span-full flex flex-wrap items-center gap-x-3 gap-y-2">
-  <span class="grid size-7 place-items-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><Icon name="chat" size={15} /></span>
-  <h2 class="text-sm font-semibold">WhatsApp · WAHA</h2>
+  <h2 class="text-sm font-medium">WhatsApp · WAHA</h2>
   <span class="text-xs text-ink-3">
     {#if info?.reachable}{info.mock ? 'Mode mock (WAHA_URL kosong)' : `v${info.version} · ${info.engine}`}{:else}Status server{/if}
   </span>
   {#if info}
-    <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset {info.reachable ? STYLE.WORKING : STYLE.FAILED}">
+    <span class="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-medium ring-1 ring-inset {info.reachable ? STYLE.WORKING : STYLE.FAILED}">
       <span class="size-1.5 rounded-full {dot(info.reachable)}"></span>{info.reachable ? 'Terhubung' : 'Tidak terjangkau'}
     </span>
   {/if}
-  <div class="ml-auto flex flex-wrap items-center gap-2">
+  <div class="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
     {#if settings}
-      <form onsubmit={saveLimit} class="flex items-center gap-2">
-        <label class="text-xs text-ink-2" for="wa-limit">Batas kirim/hari per sesi</label>
-        <input id="wa-limit" type="number" min="1" max="100000" class="input w-24 py-1 text-xs" bind:value={limitInput} required />
-        <button disabled={limitBusy || Number(limitInput) === settings.wa_daily_limit} class="btn btn-secondary py-1 text-xs">{limitBusy ? 'Menyimpan…' : 'Simpan'}</button>
-        {#if limitMsg}<span class="text-xs {limitMsg.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{limitMsg.msg}</span>{/if}
+      <form onsubmit={saveLimit} class="flex flex-wrap items-center gap-2">
+        <label class="w-full text-xs text-ink-2 sm:w-auto" for="wa-limit">Batas kirim/hari per sesi</label>
+        <input id="wa-limit" type="number" inputmode="numeric" min="1" max="100000" class="input w-24 py-1 text-sm" bind:value={limitInput} required />
+        <button disabled={limitBusy || Number(limitInput) === settings.wa_daily_limit} class="btn btn-secondary text-xs">{limitBusy ? 'Menyimpan…' : 'Simpan'}</button>
+        {#if limitMsg}<span class="text-xs {limitMsg.ok ? 'text-emerald-300' : 'text-red-300'}" role="status">{limitMsg.msg}</span>{/if}
       </form>
     {/if}
     {#if info && !info.mock && info.reachable}
-      <button type="button" onclick={() => (adding = !adding)} aria-expanded={adding} class="btn py-1 text-xs {adding ? 'btn-primary' : 'btn-secondary'}"><Icon name="plus" size={12} />Tambah sesi</button>
+      <button type="button" onclick={() => (adding = !adding)} aria-expanded={adding} aria-controls="add-session" class="btn btn-secondary text-xs {adding ? 'border-ink-3 text-ink' : ''}"><Icon name="plus" size={13} />Tambah sesi</button>
     {/if}
   </div>
 </div>
 
 {#if adding}
-  <form onsubmit={addSession} class="card col-span-full flex flex-wrap items-end gap-3 p-3">
-    <div>
+  <form id="add-session" onsubmit={addSession} class="card col-span-full flex flex-wrap items-end gap-3 p-4">
+    <div class="w-full sm:w-56">
       <label class="label" for="new-session">Nama sesi</label>
-      <input id="new-session" class="input w-56" bind:value={newName} placeholder="mis. cs-1" maxlength="32" required />
+      <input id="new-session" class="input" bind:value={newName} placeholder="mis. cs-1" maxlength="32" required />
     </div>
-    <button disabled={manageBusy === '+'} class="btn btn-primary">{manageBusy === '+' ? 'Membuat…' : 'Buat & hubungkan'}</button>
+    <button disabled={manageBusy === '+'} class="btn btn-primary">{manageBusy === '+' ? 'Membuat…' : 'Buat dan hubungkan'}</button>
     <p class="hint pb-2">Huruf, angka, - atau _ (maks 32). Setelah dibuat, scan QR dengan WhatsApp di ponsel.</p>
   </form>
 {/if}
 {#if manageMsg}
-  <p class="col-span-full text-sm {manageMsg.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{manageMsg.ok ? '✓' : '✕'} {manageMsg.msg}</p>
+  <p class="col-span-full text-sm {manageMsg.ok ? 'text-emerald-300' : 'text-red-300'}" role="status">{manageMsg.ok ? '' : 'Gagal: '}{manageMsg.msg}</p>
 {/if}
 
 {#if error}
-  <section class="card p-4 text-sm text-red-600 dark:text-red-400">{error}</section>
+  <section class="card p-4 text-sm text-red-300" role="alert">Status WAHA gagal dimuat: {error}. Dicoba lagi tiap 10 detik.</section>
 {:else if info && !info.reachable}
-  <section class="card p-4 text-sm text-red-600 dark:text-red-400">Server WAHA tidak merespons: <span class="font-mono text-xs break-all">{info.error}</span></section>
+  <section class="card p-4 text-sm text-red-300">Server WAHA tidak merespons: <span class="font-mono text-xs break-all">{info.error}</span></section>
 {:else if info && info.sessions.length === 0}
   <section class="card p-4 text-sm text-ink-2">Belum ada sesi WhatsApp. Klik <b>Tambah sesi</b>{#if info.session} (Sender memakai sesi <b>{info.session}</b>){/if}, lalu scan QR.</section>
 {:else if info}
@@ -235,68 +234,68 @@
     {@const g = info.groups?.[s.name]}
     <article class="card flex flex-col p-4">
       <div class="flex items-start gap-2.5">
-        <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"><Icon name="chat" size={17} /></span>
+        <span class="grid size-9 shrink-0 place-items-center rounded-md bg-surface-3 text-ink-2"><Icon name="chat" size={17} /></span>
         <div class="min-w-0 flex-1">
-          <h3 class="flex items-center gap-1.5 font-semibold">
+          <h3 class="flex items-center gap-1.5 font-medium">
             <span class="truncate">{s.name}</span>
-            {#if s.name === info.session}<span class="shrink-0 rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand">bawaan</span>{/if}
+            {#if s.name === info.session}<span class="chip shrink-0">bawaan</span>{/if}
           </h3>
           <p class="truncate text-xs text-ink-3">{s.me || 'Belum tertaut ke nomor'}</p>
         </div>
-        <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset {STYLE[s.status] ?? STYLE.STOPPED}">{s.status}</span>
+        <span class="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset {STYLE[s.status] ?? STYLE.STOPPED}">{s.status}</span>
       </div>
-      {#if HINT[s.status]}<p class="mt-2 text-xs text-amber-700 dark:text-amber-300">{HINT[s.status]}</p>{/if}
+      {#if HINT[s.status]}<p class="mt-2 text-xs text-amber-300">{HINT[s.status]}</p>{/if}
 
       <div class="mt-3 grid grid-cols-3 gap-2">
-        <a href="#/groups?session={encodeURIComponent(s.name)}" class="rounded-lg bg-surface-2/70 px-2.5 py-2 transition hover:ring-1 hover:ring-brand/40"
+        <a href="#/groups?session={encodeURIComponent(s.name)}" class="rounded-md bg-surface-2 px-2.5 py-2 transition hover:bg-surface-3"
           title={g?.error ? `Sync terakhir gagal: ${g.error}` : g?.synced_at ? `Sync ${relTime(g.synced_at)}` : 'Belum sync'}>
           <span class="block text-[11px] text-ink-3">Grup</span>
-          <span class="block text-base font-semibold tabular-nums {g?.error ? 'text-red-600 dark:text-red-400' : ''}">{g ? g.count - (g.communities ?? 0) : '—'}</span>
+          <span class="block text-base font-semibold tabular-nums {g?.error ? 'text-red-300' : ''}">{g ? g.count - (g.communities ?? 0) : '–'}</span>
         </a>
-        <a href="#/groups?session={encodeURIComponent(s.name)}" class="rounded-lg bg-surface-2/70 px-2.5 py-2 transition hover:ring-1 hover:ring-brand/40">
+        <a href="#/groups?session={encodeURIComponent(s.name)}" class="rounded-md bg-surface-2 px-2.5 py-2 transition hover:bg-surface-3">
           <span class="block text-[11px] text-ink-3">Komunitas</span>
-          <span class="block text-base font-semibold tabular-nums">{g ? (g.communities ?? 0) : '—'}</span>
+          <span class="block text-base font-semibold tabular-nums">{g ? (g.communities ?? 0) : '–'}</span>
         </a>
-        <div class="rounded-lg bg-surface-2/70 px-2.5 py-2">
+        <div class="rounded-md bg-surface-2 px-2.5 py-2">
           <span class="block text-[11px] text-ink-3">Hari ini</span>
-          <span class="block text-base font-semibold tabular-nums">{settings ? (settings.wa_sent_today?.[s.name] ?? 0) : '—'}<span class="text-xs font-normal text-ink-3">{settings ? `/${settings.wa_daily_limit}` : ''}</span></span>
+          <span class="block text-base font-semibold tabular-nums">{settings ? (settings.wa_sent_today?.[s.name] ?? 0) : '–'}<span class="text-xs font-normal text-ink-3">{settings ? `/${settings.wa_daily_limit}` : ''}</span></span>
         </div>
       </div>
       <p class="mt-2 truncate text-[11px] text-ink-3">
-        Engine {s.engine || info.engine || '—'} ·
-        {#if g?.error}<span class="text-red-600 dark:text-red-400" title={g.error}>sync grup gagal</span>{:else if g?.synced_at}sync grup {relTime(g.synced_at)}{:else}grup belum sync{/if}
+        Engine {s.engine || info.engine || '–'} ·
+        {#if g?.error}<span class="text-red-300" title={g.error}>sync grup gagal</span>{:else if g?.synced_at}sync grup {relTime(g.synced_at)}{:else}grup belum sync{/if}
       </p>
 
       <div class="mt-auto flex flex-wrap gap-2 pt-3">
         <button type="button" onclick={() => (openFor = s.name)} aria-haspopup="dialog"
-          class="btn btn-secondary py-1 text-xs"><Icon name="send" size={12} />Tes kirim</button>
+          class="btn btn-secondary text-xs"><Icon name="send" size={13} />Tes kirim</button>
         {#if !info.mock}
           {#if s.status !== 'WORKING'}
             <button type="button" onclick={() => connect(s.name)} disabled={manageBusy === s.name} aria-expanded={qrFor === s.name}
-              class="btn py-1 text-xs {qrFor === s.name ? 'btn-primary' : 'btn-secondary'}">Hubungkan</button>
+              class="btn btn-secondary text-xs {qrFor === s.name ? 'border-ink-3 text-ink' : ''}">Hubungkan</button>
           {/if}
-          <button type="button" onclick={() => removeSession(s.name)} disabled={manageBusy === s.name} class="btn btn-danger ml-auto py-1 text-xs">Hapus</button>
+          <button type="button" onclick={() => removeSession(s.name)} disabled={manageBusy === s.name} class="btn btn-danger ml-auto text-xs">Hapus</button>
         {/if}
       </div>
 
       {#if qrFor === s.name}
-        <div class="mt-3 rounded-lg bg-surface-2/70 p-3 text-sm text-ink-2">
-          <div class="mx-auto grid size-44 place-items-center rounded-lg bg-white p-1.5">
+        <div class="mt-3 rounded-md bg-surface-2 p-3 text-sm text-ink-2">
+          <div class="mx-auto grid size-48 place-items-center rounded-md bg-white p-1.5">
             {#if qr}<img src="data:{qr.mimetype};base64,{qr.data}" alt="QR login WhatsApp untuk sesi {s.name}" class="size-full" />
-            {:else}<span class="px-2 text-center text-xs text-ink-3">{qrErr || 'Menunggu QR…'}</span>{/if}
+            {:else}<span class="px-2 text-center text-xs text-neutral-700">{qrErr || 'Menunggu QR…'}</span>{/if}
           </div>
           <ol class="mt-3 list-decimal space-y-0.5 pl-5 text-xs">
-            <li>Buka WhatsApp di ponsel → <b>Perangkat tertaut</b></li>
+            <li>Buka WhatsApp di ponsel, lalu <b>Perangkat tertaut</b></li>
             <li>Ketuk <b>Tautkan perangkat</b>, lalu scan QR ini</li>
             <li>Otomatis berubah saat tersambung; QR diperbarui tiap beberapa detik.</li>
           </ol>
-          <button type="button" onclick={closeQR} class="btn btn-ghost mt-2 px-2 py-1 text-xs">Tutup</button>
+          <button type="button" onclick={closeQR} class="btn btn-ghost mt-2 text-xs">Tutup QR</button>
         </div>
       {/if}
     </article>
   {/each}
 {:else}
-  <section class="card p-4 text-sm text-ink-3">Memuat…</section>
+  <section class="card p-4 text-sm text-ink-3" role="status">Memuat sesi WhatsApp…</section>
 {/if}
 
 {#if testSession}
@@ -313,12 +312,12 @@
       </div>
       <button disabled={busy || testSession.status !== 'WORKING'} class="btn btn-primary"><Icon name="send" size={14} />{busy ? 'Mengirim…' : `Kirim via ${testSession.name}`}</button>
       {#if testSession.status !== 'WORKING'}
-        <p class="text-xs text-amber-700 dark:text-amber-300">Sesi berstatus {testSession.status} — tes hanya bisa dikirim saat WORKING.</p>
+        <p class="text-xs text-amber-300">Sesi berstatus {testSession.status}. Tes hanya bisa dikirim saat WORKING.</p>
       {:else}
         <p class="hint">Langsung lewat sesi ini, tanpa antrean. Maks 1 tes per 10 detik. Kirim hanya ke nomor yang bersedia menerima.</p>
       {/if}
       {#if results[testSession.name]}
-        <p class="text-sm {results[testSession.name].ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{results[testSession.name].ok ? '✓' : '✕'} {results[testSession.name].msg}</p>
+        <p class="text-sm {results[testSession.name].ok ? 'text-emerald-300' : 'text-red-300'}" role="status">{results[testSession.name].ok ? 'Berhasil.' : 'Gagal:'} {results[testSession.name].msg}</p>
       {/if}
     </form>
   </Modal>

@@ -144,8 +144,12 @@ func TestBounceWebhookAndOptOuts(t *testing.T) {
 	if code, _ := rawCall(t, srv, "", "POST", "/webhooks/bounce", "application/json", []byte(`{"email":"a@b.id"}`), nil); code != 401 {
 		t.Fatalf("tanpa token: %d", code)
 	}
-	code, b := rawCall(t, srv, "", "POST", "/webhooks/bounce?token=tok", "application/json",
-		[]byte(`[{"email":"Salah@Contoh.id","type":"hard","reason":"5.1.1"},{"email":"penuh@contoh.id","type":"soft"}]`), nil)
+	// token di query string tidak diterima (tercatat di access log)
+	if code, _ := rawCall(t, srv, "", "POST", "/webhooks/bounce?token=tok", "application/json", []byte(`{"email":"a@b.id"}`), nil); code != 401 {
+		t.Fatalf("token query harus ditolak: %d", code)
+	}
+	code, b := rawCall(t, srv, "", "POST", "/webhooks/bounce", "application/json",
+		[]byte(`[{"email":"Salah@Contoh.id","type":"hard","reason":"5.1.1"},{"email":"penuh@contoh.id","type":"soft"}]`), map[string]string{"Authorization": "Bearer tok"})
 	if code != 200 || !strings.Contains(string(b), `"processed":2`) {
 		t.Fatalf("webhook json: %d %s", code, b)
 	}

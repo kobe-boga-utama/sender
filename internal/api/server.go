@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"sender/internal/config"
 	"sender/internal/provider"
@@ -33,18 +34,58 @@ type Health interface {
 }
 
 type Server struct {
-	cfg    config.Config
-	st     *store.Store
-	log    *slog.Logger
-	smtp   *provider.SMTP
-	health Health
-	ui     fs.FS
-	waha   *provider.Waha       // nil = mode mock
-	groups provider.GroupSource // sumber sync grup WA: WAHA, atau mock bila WAHA_URL kosong
+	cfg     config.Config
+	st      *store.Store
+	log     *slog.Logger
+	smtp    *provider.SMTP
+	health  Health
+	ui      fs.FS
+	waha    *provider.Waha       // nil = mode mock
+	groups  provider.GroupSource // sumber sync grup WA: WAHA, atau mock bila WAHA_URL kosong
+	proxies *proxySet            // TRUSTED_PROXIES; nil = header IP klien diabaikan
 
 	mu       sync.Mutex
 	buckets  map[string]*bucket
 	lastTest map[string]time.Time // cooldown tes kirim per sesi
+
+	failMu     sync.Mutex
+	failByIP   map[string]time.Time // audit login.failed terakhir per IP
+	failWindow time.Time            // awal jendela 1 menit untuk batas global
+	failCount  int
+}
+
+// allowFailedLoginAudit: maksimal 1 catatan login.failed per IP per menit dan 20 per menit total,
+// supaya login gagal beruntun (termasuk paralel) tidak membanjiri audit log.
+func (s *Server) allowFailedLoginAudit(ip string) bool {
+	now := time.Now()
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	if s.failByIP == nil || len(s.failByIP) > 10000 {
+		s.failByIP = map[string]time.Time{}
+	}
+	if now.Sub(s.failWindow) >= time.Minute {
+		s.failWindow, s.failCount = now, 0
+		for k, t := range s.failByIP {
+			if now.Sub(t) >= time.Minute {
+				delete(s.failByIP, k)
+			}
+		}
+	}
+	if t, ok := s.failByIP[ip]; ok && now.Sub(t) < time.Minute || s.failCount >= 20 {
+		return false
+	}
+	s.failByIP[ip] = now
+	s.failCount++
+	return true
+}
+
+// truncRunes memotong s menjadi maks n rune tanpa merusak karakter UTF-8 multi-byte.
+func truncRunes(s string, n int) string {
+	s = strings.ToValidUTF8(s, "")
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }
 
 type bucket struct {
@@ -57,7 +98,7 @@ func New(cfg config.Config, st *store.Store, smtp *provider.SMTP, waha *provider
 	if waha != nil {
 		groups = waha
 	}
-	return &Server{cfg: cfg, st: st, smtp: smtp, waha: waha, groups: groups, health: h, ui: ui, log: log, buckets: map[string]*bucket{}, lastTest: map[string]time.Time{}}
+	return &Server{cfg: cfg, st: st, smtp: smtp, waha: waha, groups: groups, health: h, ui: ui, log: log, proxies: newProxySet(cfg.TrustedProxies), buckets: map[string]*bucket{}, lastTest: map[string]time.Time{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -140,8 +181,6 @@ func (s *Server) Handler() http.Handler {
 	return s.logRequests(m)
 }
 
-// ---------- helpers ----------
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -169,8 +208,6 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		}
 	})
 }
-
-// ---------- auth ----------
 
 type caller struct{ name, source string }
 
@@ -258,11 +295,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	okU := subtle.ConstantTimeCompare([]byte(in.Username), []byte(s.cfg.AdminUser)) == 1
 	okP := subtle.ConstantTimeCompare([]byte(in.Password), []byte(s.cfg.AdminPass)) == 1
 	if !okU || !okP {
-		user := in.Username
-		if len(user) > 64 {
-			user = user[:64]
+		ip := s.clientIP(r)
+		if s.allowFailedLoginAudit(ip) {
+			// actor hanya username asli bila cocok (password salah); nama lain kiriman penyerang masuk
+			// detail saja, supaya daftar filter actor tidak terisi sampah.
+			actor := "unknown"
+			if okU {
+				actor = s.cfg.AdminUser
+			}
+			_ = s.st.Audit(r.Context(), actor, "ui", "login.failed", "", map[string]string{"username": truncRunes(in.Username, 64)}, ip)
 		}
-		_ = s.st.Audit(r.Context(), user, "ui", "login.failed", "", nil, clientIP(r))
 		time.Sleep(500 * time.Millisecond)
 		writeErr(w, 401, "username atau password salah", nil)
 		return
@@ -270,19 +312,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	raw := base64.RawURLEncoding.EncodeToString([]byte(in.Username + "|" + strconv.FormatInt(time.Now().Add(12*time.Hour).Unix(), 10)))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: raw + "." + s.sign(raw), Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), MaxAge: 12 * 3600})
-	_ = s.st.Audit(r.Context(), in.Username, "ui", "login", "", nil, clientIP(r))
+	_ = s.st.Audit(r.Context(), in.Username, "ui", "login", "", nil, s.clientIP(r))
 	writeJSON(w, 200, map[string]string{"user": in.Username})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if u, ok := s.sessionUser(r); ok {
-		_ = s.st.Audit(r.Context(), u, "ui", "logout", "", nil, clientIP(r))
+		_ = s.st.Audit(r.Context(), u, "ui", "logout", "", nil, s.clientIP(r))
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
-
-// ---------- health ----------
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"producer": "ok"}
@@ -306,8 +346,6 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, code, out)
 }
-
-// ---------- WAHA webhook ----------
 
 func (s *Server) wahaWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -353,8 +391,13 @@ func (s *Server) wahaWebhook(w http.ResponseWriter, r *http.Request) {
 		// "stop" di grup tidak dihitung: p.From = id grup, opt-out akan memblokir seluruh grup
 		if !p.FromMe && !validate.IsGroupJID(p.From) && strings.EqualFold(strings.TrimSpace(p.Body), "stop") {
 			if num, _, ok := strings.Cut(p.From, "@"); ok && num != "" {
-				if !s.st.OptedOut(r.Context(), "wa", num) {
-					_ = s.st.AddOptOut(r.Context(), "wa", num, store.OptOutStop)
+				// AddOptOut selalu dipanggil (idempoten): ia juga melewati antrean yang masih queued ke nomor
+				// ini, termasuk yang dibuat setelah opt-out pertama. Audit hanya untuk opt-out baru.
+				already := s.st.OptedOut(r.Context(), "wa", num)
+				if err := s.st.AddOptOut(r.Context(), "wa", num, store.OptOutStop); err != nil {
+					s.log.Error("opt-out WA", "err", err)
+				}
+				if !already {
 					_ = s.st.Audit(r.Context(), "public", "public", "optout.stop", "wa:"+validate.Mask(num), nil, "")
 				}
 				s.log.Info("opt-out WA", "from", validate.Mask(num))
@@ -392,8 +435,6 @@ func ackStatus(ack *int, name string) string {
 	return ""
 }
 
-// ---------- unsubscribe ----------
-
 func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	ch, addr, ok := provider.VerifyToken(s.cfg.UnsubSecret, r.URL.Query().Get("t"))
 	if !ok {
@@ -406,7 +447,7 @@ func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !already {
-		_ = s.st.Audit(r.Context(), "public", "public", "optout.unsubscribe", ch+":"+validate.Mask(addr), nil, clientIP(r))
+		_ = s.st.Audit(r.Context(), "public", "public", "optout.unsubscribe", ch+":"+validate.Mask(addr), nil, s.clientIP(r))
 	}
 	s.log.Info("opt-out", "channel", ch, "address", validate.Mask(addr))
 	if r.Method == http.MethodPost { // RFC 8058 one-click
@@ -419,8 +460,6 @@ func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 <div style="text-align:center;max-width:24rem;padding:1rem"><h1 style="font-size:1.25rem">Anda telah berhenti berlangganan</h1>
 <p style="color:#64748b">Kami tidak akan mengirim broadcast lagi ke alamat ini.</p></div></body>`)
 }
-
-// ---------- SPA ----------
 
 func (s *Server) spa() http.Handler {
 	fsrv := http.FileServer(http.FS(s.ui))
@@ -667,8 +706,6 @@ func (s *Server) emailTestSend(w http.ResponseWriter, r *http.Request, c caller)
 	s.audit(r, c, "email.test_send", "", map[string]string{"to": validate.Mask(to)})
 	writeJSON(w, 200, map[string]string{"message_id": id, "to": to})
 }
-
-// ---------- API key (khusus operator UI) ----------
 
 // uiOnly: endpoint pengelolaan yang tidak boleh dipanggil memakai API key.
 func (s *Server) uiOnly(h handlerFn) handlerFn {

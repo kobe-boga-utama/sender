@@ -12,8 +12,6 @@ import (
 	"sender/internal/validate"
 )
 
-// ---------- isi pesan: request langsung atau template ----------
-
 type contentReq struct {
 	TemplateID, Subject, Body, Format, WABody string
 }
@@ -57,8 +55,6 @@ func or(a, b string) string {
 	}
 	return b
 }
-
-// ---------- template CRUD ----------
 
 type templateIn struct {
 	Name        string `json:"name"`
@@ -196,8 +192,6 @@ func (s *Server) deleteTemplate(w http.ResponseWriter, r *http.Request, c caller
 	s.audit(r, c, "template.delete", r.PathValue("id"), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// ---------- pratinjau ----------
 
 // preview merender isi (langsung atau dari template) untuk satu penerima,
 // persis seperti yang akan dikirim ke WhatsApp dan email.

@@ -92,7 +92,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 		writeErr(w, 413, "penerima (termasuk dari kontak) melebihi batas per request", map[string]int{"max": s.cfg.MaxRecipient, "total": len(req.Recipients)})
 		return
 	}
-	callbackURL, e := checkCallbackURL(req.CallbackURL)
+	callbackURL, e := checkCallbackURL(req.CallbackURL, s.cfg.CallbackBlockPrivate)
 	if e != "" {
 		bad(-1, "callback_url", e)
 	}
@@ -148,6 +148,10 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	var ds []store.Delivery
 	counts := map[string]int{"wa": 0, "email": 0, "skipped": 0}
+	// satu alamat per kanal hanya dikirimi sekali: penerima eksplisit yang juga cocok dengan tag/id kontak
+	// (atau tertulis dua kali) tidak mendapat pesan ganda. Yang pertama menang (penerima eksplisit dulu).
+	seenAddr := map[string]bool{}
+	dupes := 0
 
 	for i, rc := range req.Recipients {
 		vars := map[string]string{"nama": rc.Name, "name": rc.Name}
@@ -176,6 +180,14 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 				if addr, ok = validate.NormalizeEmail(rc.Email); !ok {
 					bad(i, "email", "alamat email tidak valid")
 					continue
+				}
+			}
+			if addr != "" {
+				if k := ch + "\x00" + addr; seenAddr[k] {
+					dupes++
+					continue
+				} else {
+					seenAddr[k] = true
 				}
 			}
 			if rc.Name != "" || name == "" {
@@ -233,7 +245,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 		status = "completed" // semua penerima dilewati
 	}
 	s.audit(r, c, "message.create", msgID, map[string]any{"channels": req.Channels, "recipients": len(req.Recipients),
-		"from_contacts": len(fromContacts), "deliveries": counts, "scheduled_at": m.ScheduledAt, "template_id": tplID, "callback": callbackURL != ""})
+		"from_contacts": len(fromContacts), "duplicates": dupes, "deliveries": counts, "scheduled_at": m.ScheduledAt, "template_id": tplID, "callback": callbackURL != ""})
 	writeJSON(w, 202, map[string]any{"message_id": msgID, "status": status, "deliveries": counts})
 }
 

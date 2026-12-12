@@ -72,12 +72,18 @@ func (s *Store) enqueueMessageCallback(ctx context.Context, msgID, url, status s
 
 // ClaimCallback mengambil satu callback siap kirim. Lease = next_attempt_at dimajukan sebesar lock,
 // jadi callback yang worker-nya mati di tengah jalan otomatis dicoba lagi.
+//
+// Urutan per broadcast dijaga: callback hanya diambil bila tidak ada callback pending yang lebih awal
+// untuk broadcast yang sama (sedang dikirim worker lain atau menunggu retry). Jadi event satu broadcast
+// terkirim berurutan walau CALLBACK_WORKERS > 1; broadcast berbeda tetap paralel.
 func (s *Store) ClaimCallback(ctx context.Context, lock time.Duration) (*Callback, error) {
 	now := time.Now()
 	var c Callback
 	var payload string
 	err := s.DB.QueryRowContext(ctx, `UPDATE callbacks SET attempt_count=attempt_count+1, next_attempt_at=?
-		WHERE id=(SELECT id FROM callbacks WHERE status='pending' AND next_attempt_at<=? ORDER BY next_attempt_at, rowid LIMIT 1)
+		WHERE id=(SELECT c.id FROM callbacks c WHERE c.status='pending' AND c.next_attempt_at<=?
+			AND NOT EXISTS (SELECT 1 FROM callbacks p WHERE p.message_id=c.message_id AND p.status='pending' AND p.rowid<c.rowid)
+			ORDER BY c.next_attempt_at, c.rowid LIMIT 1)
 		RETURNING id, message_id, COALESCE(delivery_id,''), url, event, payload, attempt_count, created_at`,
 		TS(now.Add(lock)), TS(now)).Scan(&c.ID, &c.MessageID, &c.DeliveryID, &c.URL, &c.Event, &payload, &c.AttemptCount, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -117,11 +123,17 @@ func (s *Store) ListCallbacks(ctx context.Context, msgID, status string, limit, 
 	for rows.Next() {
 		var st string
 		var n int
-		if rows.Scan(&st, &n) == nil {
-			counts[st] = n
+		if err := rows.Scan(&st, &n); err != nil {
+			rows.Close()
+			return nil, nil, 0, err
 		}
+		counts[st] = n
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	where, args := `message_id=?`, []any{msgID}
 	if status != "" {
 		where += ` AND status=?`

@@ -40,6 +40,7 @@ services:
       TZ: Asia/Jakarta
       WAHA_URL: http://waha:3000
       SENDER_ADDR: :8080
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-nginx}
     volumes: ["sender-data:/data"]
     restart: always
     networks: [main-network]

@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// ---------- opt-out ----------
-
 type OptOut struct {
 	Channel   string `json:"channel"`
 	Address   string `json:"address"`
@@ -81,17 +79,21 @@ func (s *Store) OptOutSet(ctx context.Context, channel string, addrs []string) (
 		}
 		for rows.Next() {
 			var a, r string
-			if rows.Scan(&a, &r) == nil {
-				out[a] = r
+			if err := rows.Scan(&a, &r); err != nil {
+				rows.Close()
+				return nil, err
 			}
+			out[a] = r
 		}
+		err = rows.Err()
 		rows.Close()
+		if err != nil {
+			return nil, err
+		}
 		addrs = addrs[n:]
 	}
 	return out, nil
 }
-
-// ---------- bounce email ----------
 
 // Bounce: laporan bounce untuk satu alamat email.
 type Bounce struct {
@@ -112,7 +114,9 @@ type BounceResult struct {
 
 // RecordBounce mencatat bounce asinkron (DSN / laporan penyedia email).
 //
-// Delivery dicari lewat Message-ID; bila tidak ada, delivery email terbaru ke alamat itu dalam 30 hari.
+// Delivery dicari lewat Message-ID. Tanpa Message-ID yang cocok, delivery hanya dipilih lewat alamat bila
+// dalam 30 hari terakhir tepat SATU email terkirim ke alamat itu; bila lebih, tidak diketahui broadcast mana
+// yang bounce, jadi status delivery tidak diubah (hard bounce tetap membuat alamatnya opt-out).
 // Hard bounce: delivery menjadi failed (bounce=hard) dan alamat otomatis masuk opt-out (reason=bounce),
 // sehingga broadcast berikutnya melewatinya. Soft bounce hanya dicatat (bounce=soft) tanpa mengubah status.
 func (s *Store) RecordBounce(ctx context.Context, b Bounce) (*BounceResult, error) {
@@ -128,9 +132,7 @@ func (s *Store) RecordBounce(ctx context.Context, b Bounce) (*BounceResult, erro
 			"<"+mID+">", mID).Scan(&id, &mid, &addr, &cur)
 	}
 	if errors.Is(err, sql.ErrNoRows) && b.Address != "" {
-		err = s.DB.QueryRowContext(ctx, `SELECT id, message_id, address, status FROM deliveries
-			WHERE channel='email' AND address=? AND sent_at IS NOT NULL AND sent_at>=? ORDER BY sent_at DESC LIMIT 1`,
-			b.Address, TS(time.Now().AddDate(0, 0, -30))).Scan(&id, &mid, &addr, &cur)
+		id, mid, addr, cur, err = s.soleRecentDelivery(ctx, b.Address)
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -154,6 +156,33 @@ func (s *Store) RecordBounce(ctx context.Context, b Bounce) (*BounceResult, erro
 	return res, nil
 }
 
+// soleRecentDelivery: satu-satunya delivery email terkirim ke addr dalam 30 hari; sql.ErrNoRows bila
+// tidak ada atau ambigu (lebih dari satu).
+func (s *Store) soleRecentDelivery(ctx context.Context, addr string) (id, mid, a, cur string, err error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, message_id, address, status FROM deliveries
+		WHERE channel='email' AND address=? AND sent_at IS NOT NULL AND sent_at>=? ORDER BY sent_at DESC LIMIT 2`,
+		addr, TS(time.Now().AddDate(0, 0, -30)))
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		if n++; n == 1 {
+			if err = rows.Scan(&id, &mid, &a, &cur); err != nil {
+				return
+			}
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return
+	}
+	if n != 1 {
+		return "", "", "", "", sql.ErrNoRows
+	}
+	return
+}
+
 // MarkBounced: penolakan permanen langsung saat kirim (mis. RCPT TO dibalas 550 5.1.1). Delivery yang
 // sedang dikirim menjadi failed dengan bounce=hard dan alamatnya otomatis opt-out.
 func (s *Store) MarkBounced(ctx context.Context, d *Delivery, reason string) error {
@@ -171,7 +200,16 @@ func (s *Store) applyBounce(ctx context.Context, id, mid, cur, kind, reason stri
 	}
 	var err error
 	if kind == "hard" && cur != "skipped" && cur != "cancelled" {
-		_, err = s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', bounce='hard', bounced_at=?, last_error=?, locked_until=NULL WHERE id=?`, now, msg, id)
+		// guard status=cur: bila delivery sudah berubah sejak dibaca (mis. worker lain), jangan menimpanya
+		r, e := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', bounce='hard', bounced_at=?, last_error=?, locked_until=NULL WHERE id=? AND status=?`, now, msg, id, cur)
+		if e != nil {
+			return e
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return nil
+		}
+		// delivery menjadi failed: konsumen callback yang menunggu delivery.sent/failed tetap menerima event akhir
+		s.enqueueDeliveryCallback(ctx, s.DB, id, "delivery.failed")
 	} else {
 		// soft bounce (atau delivery yang sudah dilewati): catat saja, jangan turunkan status / timpa hard
 		_, err = s.DB.ExecContext(ctx, `UPDATE deliveries SET bounce=CASE WHEN bounce='hard' THEN 'hard' ELSE ? END, bounced_at=COALESCE(bounced_at,?) WHERE id=?`, kind, now, id)

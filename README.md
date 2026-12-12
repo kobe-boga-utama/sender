@@ -151,9 +151,10 @@ Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing
 | `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
 | `CALLBACK_SECRET` | – | HMAC SHA-256 untuk header `X-Sender-Signature` callback |
 | `CALLBACK_MAX_ATTEMPTS` / `CALLBACK_TIMEOUT_SEC` / `CALLBACK_WORKERS` | `8` / `10` / `2` | retry, batas waktu, dan paralelisme callback |
-| `CALLBACK_BLOCK_PRIVATE` | `false` | `true` = tolak callback ke IP loopback/privat/link-local (anti-SSRF) |
+| `CALLBACK_BLOCK_PRIVATE` | `true` | tolak callback ke IP loopback/privat/link-local/CGNAT (anti-SSRF); `false` hanya bila penerima callback memang di jaringan internal |
 | `AUDIT_TTL_DAYS` | `90` | umur audit log (`0` = selamanya) |
 | `BOUNCE_WEBHOOK_SECRET` | – | token webhook bounce; kosong = `/webhooks/bounce` nonaktif |
+| `TRUSTED_PROXIES` | – (compose: `nginx`) | IP/CIDR/hostname proxy yang boleh mengisi IP klien lewat `X-Real-IP`/`X-Forwarded-For` (audit log); kosong = header diabaikan |
 
 ## API
 
@@ -338,9 +339,12 @@ Isi `callback_url` (http/https) di `POST /api/v1/messages`; worker mengirim `POS
 `CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`.
 
 Balasan 2xx = sukses; selain itu di-retry (10 dtk, 20 dtk, … maks 1 jam) sampai `CALLBACK_MAX_ATTEMPTS`, `410` langsung
-berhenti, redirect tidak diikuti. Urutan event tidak dijamin — pakai `timestamp`/`status`. Riwayat per broadcast di
+berhenti, redirect tidak diikuti. Event satu broadcast dikirim berurutan sesuai waktu dibuat (event berikutnya menunggu yang
+sebelumnya sukses atau gagal permanen); broadcast berbeda dikirim paralel. Event yang gagal permanen lalu dikirim
+ulang manual bisa datang terlambat, jadi tetap bandingkan `timestamp`. Riwayat per broadcast di
 `GET /api/v1/messages/{id}/callbacks` dan di halaman detail broadcast (tombol kirim ulang yang gagal).
-Callback dikirim dari worker: bila API key dipakai pihak yang tidak dipercaya, set `CALLBACK_BLOCK_PRIVATE=true`.
+Callback ke alamat loopback/privat ditolak secara default (`CALLBACK_BLOCK_PRIVATE=true`), supaya pemegang API key tidak
+bisa memakai worker untuk menjangkau layanan internal (WAHA, jaringan docker).
 
 ```python
 # verifikasi di sisi klien
@@ -351,7 +355,7 @@ ok = hmac.compare_digest(sig, request.headers["X-Sender-Signature"])
 ### Bounce email
 - **Langsung saat kirim:** server penerima menolak alamat di `RCPT TO` (550/551/553 atau status `5.1.x`, bukan
   kebijakan/spam `5.7.x`) → delivery `failed` dengan `bounce: hard`.
-- **Asinkron (DSN):** `POST /webhooks/bounce` dengan header `X-Webhook-Token: $BOUNCE_WEBHOOK_SECRET` (atau `?token=`).
+- **Asinkron (DSN):** `POST /webhooks/bounce` dengan header `X-Webhook-Token: $BOUNCE_WEBHOOK_SECRET` (atau `Authorization: Bearer …` / Basic auth dengan password = token; `?token=` tidak diterima karena tercatat di access log).
   Body JSON `{"email","type":"hard|soft","reason","message_id"}` (atau array), atau email bounce mentah
   (`multipart/report`), mis. dari mailbox Return-Path lewat pipe:
   `curl -s -H "X-Webhook-Token: $T" -H 'Content-Type: message/rfc822' --data-binary @- http://producer:8080/webhooks/bounce`.
@@ -366,7 +370,7 @@ Hard bounce: alamat otomatis masuk opt-out (`reason: bounce`), antrean ke alamat
 Menu **Audit** (khusus operator UI, `GET /api/ui/audit`) mencatat siapa melakukan apa: login (berhasil/gagal), buat/
 batal/retry broadcast, template, API key (buat/cabut/salin), kontak & impor, opt-out (manual, unsubscribe, STOP,
 bounce), pengaturan, sesi WAHA, tes kirim, dan sync grup — beserta sumber (UI/API/publik/sistem), target, detail, dan
-IP (`X-Real-IP` hanya dipercaya dari proxy lokal/privat). Disimpan `AUDIT_TTL_DAYS` hari (default 90).
+IP (`X-Real-IP`/`X-Forwarded-For` hanya dipercaya dari proxy di `TRUSTED_PROXIES`). Disimpan `AUDIT_TTL_DAYS` hari (default 90).
 
 ### Riwayat & retensi
 `GET /api/v1/messages` mengembalikan 25 broadcast per halaman (`limit` maks 200, `offset`), dengan filter:

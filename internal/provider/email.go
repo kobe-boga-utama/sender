@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +23,6 @@ import (
 	"sender/internal/store"
 	"sender/internal/validate"
 )
-
-// ---------------- Email: SMTP ----------------
 
 type SMTP struct {
 	cfg  config.Config
@@ -242,21 +241,48 @@ func smtpErr(err error) error {
 	return &SendError{Permanent: perm, Err: err}
 }
 
-// rcptErr: penolakan RCPT TO. Balasan permanen yang menyatakan alamat tidak ada/tidak valid
-// (550/551/553, atau kode status 5.1.x) adalah hard bounce.
+// rcptErr: penolakan RCPT TO. Hanya balasan permanen yang jelas menyatakan alamat tidak ada/tidak
+// valid yang dihitung hard bounce: kode status tambahan 5.1.x / 5.2.1, atau teks "user/mailbox
+// unknown" dsb. Kode 550/551/553 polos TIDAK cukup — banyak 550 soal relay, SPF, spam, atau blocklist.
 func rcptErr(err error) error {
 	e := smtpErr(err)
 	var se *SendError
 	var te *textproto.Error
 	if errors.As(e, &se) && se.Permanent && errors.As(err, &te) {
-		m := strings.ToLower(te.Msg)
-		se.Bounce = te.Code == 550 || te.Code == 551 || te.Code == 553 || strings.Contains(m, "5.1.")
-		if strings.Contains(m, "5.7.") && !strings.Contains(m, "5.1.") { // kebijakan/spam/relay: bukan alamat yang salah
-			se.Bounce = false
-		}
+		se.Bounce = isMailboxReject(te.Msg)
 	}
 	return e
 }
+
+var mailboxRejectPhrases = []string{
+	"user unknown", "unknown user", "no such user", "user not found", "unknown recipient",
+	"recipient unknown", "no such recipient", "recipient not found", "invalid recipient",
+	"mailbox unavailable", "mailbox not found", "no such mailbox", "mailbox does not exist",
+	"unknown mailbox", "address rejected: user", "does not exist", "account disabled",
+	"account has been disabled", "user doesn't exist", "user does not exist", "not a valid mailbox", "mailbox name not allowed",
+}
+
+// isMailboxReject: teks balasan RCPT menyatakan alamat/mailbox tidak ada.
+func isMailboxReject(msg string) bool {
+	m := strings.ToLower(msg)
+	if strings.Contains(m, "5.7.") || strings.Contains(m, "relay") || strings.Contains(m, "spam") ||
+		strings.Contains(m, "spf") || strings.Contains(m, "dmarc") || strings.Contains(m, "blocked") ||
+		strings.Contains(m, "blacklist") || strings.Contains(m, "blocklist") || strings.Contains(m, "policy") {
+		return false
+	}
+	if enhancedCode.MatchString(m) {
+		return true
+	}
+	for _, p := range mailboxRejectPhrases {
+		if strings.Contains(m, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// enhancedCode: kode status RFC 3463 untuk alamat buruk (5.1.x) atau mailbox dinonaktifkan (5.2.1).
+var enhancedCode = regexp.MustCompile(`(^|[^0-9.])5\.(1\.[0-9]{1,3}|2\.1)([^0-9]|$)`)
 
 // writeMessage: header + isi (text/html alternatif) + lampiran.
 //

@@ -107,8 +107,13 @@ func TestTemplateFlow(t *testing.T) {
 	var ds []store.Delivery
 	for rows.Next() {
 		var d store.Delivery
-		_ = rows.Scan(&d.Channel, &d.Subject, &d.Format, &d.RenderedBody)
+		if err := rows.Scan(&d.Channel, &d.Subject, &d.Format, &d.RenderedBody); err != nil {
+			t.Fatal(err)
+		}
 		ds = append(ds, d)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
 	for _, d := range ds {

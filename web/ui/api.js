@@ -19,43 +19,45 @@ export async function api(path, { method = 'GET', body } = {}) {
 }
 
 export const fmtTime = (s) =>
-  s ? new Date(s).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+  s ? new Date(s).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '–'
 
+// warna status: hijau = sampai, merah = gagal, kuning = dilewati/sebagian, teal = sedang jalan,
+// violet = terjadwal, netral = antre/terkirim/batal. Teks pakai nada -300 agar kontras >= 4.5:1 di latar gelap.
 const tone = {
-  slate: 'bg-slate-500/10 text-slate-600 ring-slate-500/20 dark:text-slate-300',
-  sky: 'bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300',
-  blue: 'bg-blue-500/10 text-blue-700 ring-blue-500/20 dark:text-blue-300',
-  emerald: 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 dark:text-emerald-300',
-  red: 'bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-300',
-  amber: 'bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-300',
-  violet: 'bg-violet-500/10 text-violet-700 ring-violet-500/20 dark:text-violet-300',
+  slate: 'bg-white/5 text-ink-2 ring-white/10',
+  ink: 'bg-white/8 text-ink ring-white/15',
+  teal: 'bg-cyan-400/10 text-cyan-300 ring-cyan-400/20',
+  green: 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/20',
+  red: 'bg-red-400/10 text-red-300 ring-red-400/20',
+  amber: 'bg-amber-400/10 text-amber-300 ring-amber-400/20',
+  violet: 'bg-indigo-400/10 text-indigo-300 ring-indigo-400/20',
 }
 
 export const STATUS_STYLE = {
   queued: tone.slate,
-  sending: tone.sky,
-  sent: tone.blue,
-  delivered: tone.emerald,
-  read: tone.emerald,
+  sending: tone.teal,
+  sent: tone.ink,
+  delivered: tone.green,
+  read: tone.green,
   failed: tone.red,
   skipped: tone.amber,
   cancelled: tone.slate,
   scheduled: tone.violet,
-  processing: tone.sky,
-  completed: tone.emerald,
+  processing: tone.teal,
+  completed: tone.green,
   partial: tone.amber,
 }
 
 // warna segmen progress bar
 export const STATUS_BAR = {
-  queued: 'bg-slate-400/50',
-  sending: 'bg-sky-400',
-  sent: 'bg-blue-500',
+  queued: 'bg-white/20',
+  sending: 'bg-cyan-400',
+  sent: 'bg-ink-2',
   delivered: 'bg-emerald-400',
   read: 'bg-emerald-600',
-  failed: 'bg-red-500',
+  failed: 'bg-red-400',
   skipped: 'bg-amber-400',
-  cancelled: 'bg-slate-400/30',
+  cancelled: 'bg-white/10',
 }
 export const BAR_ORDER = ['read', 'delivered', 'sent', 'sending', 'queued', 'failed', 'skipped', 'cancelled']
 
@@ -135,7 +137,7 @@ export function uploadFile(file, onProgress, onStatus) {
     const backoff = async () => {
       if (cancelled) throw aborted()
       if (++fails > MAX_FAILS) throw new ApiError(0, { error: 'Koneksi terlalu tidak stabil, unggahan dihentikan. Coba lagi nanti.' })
-      onStatus?.(navigator.onLine === false ? 'Offline — menunggu koneksi…' : `Koneksi terputus — mencoba lagi (${fails})…`)
+      onStatus?.(navigator.onLine === false ? 'Offline, menunggu koneksi…' : `Koneksi terputus, mencoba lagi (${fails})…`)
       await sleep(Math.min(30_000, 1000 * 2 ** Math.min(fails - 1, 5)))
       if (cancelled) throw aborted()
     }

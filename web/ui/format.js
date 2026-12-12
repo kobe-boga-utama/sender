@@ -24,7 +24,7 @@ export const varsOf = (...texts) => [...new Set(texts.flatMap((t) => [...(t ?? '
 
 const rtf = new Intl.RelativeTimeFormat('id', { numeric: 'auto' })
 export function relTime(s) {
-  if (!s) return '—'
+  if (!s) return '–'
   const sec = (new Date(s) - Date.now()) / 1000
   for (const [u, n] of [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]]) {
     if (Math.abs(sec) >= n) return rtf.format(Math.round(sec / n), u)
