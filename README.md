@@ -60,7 +60,6 @@ flowchart TB
 
     nginx -->|"/api/v1"| producer
     nginx -->|"/ (login)"| ui
-    nginx -->|"/waha (admin)"| waha
     ui -->|"buat broadcast"| producer
     ui -->|"baca status"| db
     producer -->|"tulis, 1 transaksi"| db
@@ -74,7 +73,7 @@ flowchart TB
 
     classDef worker fill:#e3eefa,stroke:#2b7bd6,stroke-width:2px,color:#1f2328
     class wwa,wem worker
-    linkStyle 3,6,7,8,9,10 stroke:#2b7bd6,stroke-width:2px
+    linkStyle 2,5,6,7,8,9 stroke:#2b7bd6,stroke-width:2px
 ```
 
 - **producer**: REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
