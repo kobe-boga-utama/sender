@@ -124,11 +124,11 @@ func splitList(v string) []string {
 	return out
 }
 
-// contactFilter: ?q=&tag=a,b&match=any|all&untagged=true
+// contactFilter: ?q=&tag=a,b&match=any|all&untagged=true&ids=a,b
 func contactFilter(r *http.Request) store.ContactFilter {
 	q := r.URL.Query()
 	tags, _ := store.NormalizeTags(splitList(q.Get("tag")))
-	return store.ContactFilter{Q: q.Get("q"), Tags: tags, Match: q.Get("match"), Untagged: q.Get("untagged") == "true"}
+	return store.ContactFilter{Q: q.Get("q"), Tags: tags, Match: q.Get("match"), Untagged: q.Get("untagged") == "true", IDs: splitList(q.Get("ids"))}
 }
 
 // listContacts: GET /api/v1/contacts?q=&tag=&match=&untagged=&limit=&offset=
