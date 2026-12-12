@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+Fase 2: callback status, bounce email, buku kontak, audit log, serta tampilan baru yang gelap dan ramah ponsel.
+
 ### Ditambahkan
 
 - **`callback_url`** di `POST /api/v1/messages`: worker mengirim event status delivery (`delivery.sent`, `delivered`,
@@ -41,6 +45,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
   (198.18.0.0/15, 192.0.0.0/24, dokumentasi, 240.0.0.0/4) ikut diblokir.
 - `TRUSTED_PROXIES` berisi hostname di-resolve dengan batas waktu di luar lock dan hasil terakhir dipertahankan bila gagal.
 - `POST /messages/{id}/callbacks/retry` membalas `500` (bukan `404`) pada kegagalan database.
+
+### Diubah
+
+- **Tampilan baru**: UI memakai satu tema gelap (font Inter, aksen lime untuk aksi utama). Tombol ganti tema terang/gelap
+  dihapus.
+- **Ramah ponsel**: di ponsel ada bar atas dengan tombol **Menu** yang membuka navigasi; di tablet dan desktop sidebar
+  bisa diciutkan menjadi deretan ikon. Target sentuh minimal 44px, tabel diringkas di layar sempit.
+- Fokus keyboard selalu terlihat dan animasi dimatikan bila sistem meminta `prefers-reduced-motion`.
+- `provider.go` dipecah per layanan (WAHA, email); tidak ada perubahan perilaku.
 
 ## [1.0.0] - 2026-12-11
 
@@ -93,5 +106,6 @@ Rilis publik pertama Sender: layanan broadcast notifikasi WhatsApp & Email self-
 - WhatsApp dikirim lewat WAHA, API WhatsApp tidak resmi. Lihat peringatan di [README](https://github.com/kobe-boga-utama/sender/blob/main/README.md).
 - Belum dicakup: kontak/tag/impor CSV, `callback_url`, penanganan bounce email, audit log.
 
-[Unreleased]: https://github.com/kobe-boga-utama/sender/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kobe-boga-utama/sender/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/kobe-boga-utama/sender/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/kobe-boga-utama/sender/releases/tag/v1.0.0
