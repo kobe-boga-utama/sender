@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import { api, fmtTime } from './api.js'
   import Icon from './Icon.svelte'
+  import SelectMenu from './SelectMenu.svelte'
 
   const PAGE = 50
   const SOURCES = { ui: 'UI', api: 'API', public: 'Publik', system: 'Sistem' }
@@ -12,6 +13,7 @@
     public: 'bg-amber-400/10 text-amber-300',
     system: 'bg-white/5 text-ink-2',
   }
+  const SRC_DOT = { ui: 'bg-white/70', api: 'bg-cyan-400', public: 'bg-amber-400', system: 'bg-white/30' }
   // label aksi; aksi yang tidak dikenal ditampilkan apa adanya
   const LABEL = {
     'login': 'Login', 'login.failed': 'Login gagal', 'logout': 'Logout',
@@ -73,6 +75,16 @@
   }
   // grup aksi (prefiks) untuk filter: "apikey." mencakup create/revoke/reveal
   const groups = $derived([...new Set(actions.filter((a) => a.includes('.')).map((a) => a.split('.')[0] + '.'))])
+  const actionOptions = $derived([
+    { value: '', label: 'Semua aksi' },
+    ...(groups.length ? [{ divider: true }, ...groups.map((g) => ({ value: g, label: `Semua ${g}*` }))] : []),
+    ...(actions.length ? [{ divider: true }, ...actions.map((a) => ({ value: a, label: LABEL[a] ?? a, hint: LABEL[a] ? a : '' }))] : []),
+  ])
+  const sourceOptions = [
+    { value: '', label: 'Semua sumber' },
+    { divider: true },
+    ...Object.entries(SOURCES).map(([k, l]) => ({ value: k, label: l, dot: SRC_DOT[k] })),
+  ]
 </script>
 
 <div class="mb-4 sm:mb-6">
@@ -88,15 +100,12 @@
     <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="search" size={15} /></span>
     <input class="input pl-9" placeholder="Cari pelaku, target, detail…" bind:value={q} oninput={reload} aria-label="Cari" />
   </div>
-  <select class="input w-auto min-w-0 flex-1 sm:flex-none" bind:value={action} onchange={reload} aria-label="Aksi">
-    <option value="">Semua aksi</option>
-    {#each groups as g}<option value={g}>{g}*</option>{/each}
-    {#each actions as a}<option value={a}>{LABEL[a] ?? a}</option>{/each}
-  </select>
-  <select class="input w-auto min-w-0 flex-1 sm:flex-none" bind:value={source} onchange={reload} aria-label="Sumber">
-    <option value="">Semua sumber</option>
-    {#each Object.entries(SOURCES) as [k, l]}<option value={k}>{l}</option>{/each}
-  </select>
+  <div class="min-w-0 flex-1 sm:flex-none">
+    <SelectMenu label="Aksi" options={actionOptions} value={action} onchange={(v) => { action = v; reload() }} />
+  </div>
+  <div class="min-w-0 flex-1 sm:flex-none">
+    <SelectMenu label="Sumber" align="right" options={sourceOptions} value={source} onchange={(v) => { source = v; reload() }} />
+  </div>
 </div>
 
 {#if error}<p class="mb-3 rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-300" role="alert">Audit log gagal dimuat: {error}.</p>{/if}
