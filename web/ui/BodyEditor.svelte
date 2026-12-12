@@ -107,55 +107,55 @@
     els.wa_body?.focus()
   }
 
-  const ta = 'block w-full resize-y bg-surface px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none'
-  const box = (err) => `overflow-hidden rounded-lg border focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20 ${err ? 'border-red-500' : 'border-line'}`
+  const ta = 'block w-full resize-y bg-surface px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none pointer-coarse:text-base'
+  const box = (err) => `overflow-hidden rounded-md border focus-within:border-focus ${err ? 'border-red-400' : 'border-line'}`
 </script>
 
 {#snippet toolbar(tools, field, right)}
-  <div class="flex flex-wrap items-center gap-0.5 border-b border-line bg-surface-2/50 px-1.5 py-1">
+  <div class="flex flex-wrap items-center gap-0.5 border-b border-line bg-surface-2 px-1.5 py-1">
     {#each tools as [l, title, o, c, cls]}
-      <button type="button" {title} onclick={() => wrap(field, o, c)} class="cursor-pointer rounded px-2 py-1 text-xs text-ink-2 hover:bg-surface hover:text-ink {cls}">{l}</button>
+      <button type="button" {title} onclick={() => wrap(field, o, c)} class="min-h-8 min-w-8 rounded px-2 text-xs text-ink-2 hover:bg-surface-3 hover:text-ink {cls}">{l}</button>
     {/each}
     {#if right}<span class="ml-auto pr-1.5 text-[11px] text-ink-3">{right}</span>{/if}
   </div>
 {/snippet}
 
 {#snippet err(f)}
-  {#if fieldErr[f]}<p class="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErr[f]}</p>{/if}
+  {#if fieldErr[f]}<p class="mt-1 text-xs text-red-300">{fieldErr[f]}</p>{/if}
 {/snippet}
 
 <div>
   {#if both}
-    <div class="flex border-b border-line px-2" role="tablist">
+    <div class="flex overflow-x-auto border-b border-line px-2" role="tablist">
       {#each [['email', 'mail', 'Email'], ['wa', 'chat', 'WhatsApp']] as [key, icon, label]}
         <button type="button" role="tab" aria-selected={tab === key} onclick={() => (tab = key)}
-          class="relative -mb-px flex cursor-pointer items-center gap-2 border-b-2 px-3.5 py-3 text-sm font-medium transition {tab === key ? 'border-brand text-ink' : 'border-transparent text-ink-3 hover:text-ink'}">
+          class="relative -mb-px flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-3 text-sm font-medium whitespace-nowrap transition {tab === key ? 'border-ink text-ink' : 'border-transparent text-ink-3 hover:text-ink'}">
           <Icon name={icon} size={15} />{label}
           {#if key === 'wa'}
             <span class="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-ink-3">{waCustom ? 'khusus' : 'otomatis'}</span>
           {:else if fieldErr.subject || fieldErr.body}
-            <span class="size-1.5 rounded-full bg-red-500"></span>
+            <span class="size-1.5 rounded-full bg-red-400" aria-label="ada kesalahan"></span>
           {/if}
         </button>
       {/each}
     </div>
   {/if}
 
-  <div class="space-y-4 p-5">
+  <div class="space-y-4 p-4 sm:p-5">
     {#if shown === 'email'}
       <div>
         <label class="label" for="be-subj">Subject</label>
         <input id="be-subj" bind:this={els.subject} onfocus={() => (active = 'subject')} bind:value={subject}
-          class="input {fieldErr.subject ? 'border-red-500' : ''}" placeholder={'Pesanan {{order}} sedang dalam perjalanan'} />
+          class="input {fieldErr.subject ? 'border-red-400' : ''}" placeholder={'Pesanan {{order}} sedang dalam perjalanan'} />
         {@render err('subject')}
       </div>
       <div>
         <div class="mb-1.5 flex items-center justify-between gap-2">
-          <span class="text-sm font-medium">Isi</span>
-          <div class="flex rounded-lg border border-line bg-surface-2/60 p-0.5 text-xs font-medium" role="radiogroup" aria-label="Format email">
+          <span class="text-sm font-medium text-ink">Isi</span>
+          <div class="flex rounded-md border border-line bg-surface-2 p-0.5 text-xs font-medium" role="radiogroup" aria-label="Format email">
             {#each [['text', 'Teks'], ['html', 'HTML']] as [f, l]}
               <button type="button" role="radio" aria-checked={format === f} onclick={() => (format = f)}
-                class="cursor-pointer rounded-md px-2.5 py-1 transition {format === f ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'}">{l}</button>
+                class="rounded px-2.5 py-1 transition {format === f ? 'bg-surface-3 text-ink' : 'text-ink-3 hover:text-ink'}">{l}</button>
             {/each}
           </div>
         </div>
@@ -173,29 +173,29 @@
     {:else if waOnly}
       <!-- hanya WhatsApp: isi utama ditulis langsung dengan format WA -->
       <div>
-        <span class="mb-1.5 block text-sm font-medium">Isi pesan WhatsApp</span>
+        <span class="mb-1.5 block text-sm font-medium text-ink">Isi pesan WhatsApp</span>
         <div class={box(fieldErr.body)}>
           {@render toolbar(WA_TOOLS, 'body', `${body.length} karakter`)}
           <textarea bind:this={els.body} onfocus={() => (active = 'body')} bind:value={body} rows="11" class={ta} aria-label="Isi WhatsApp"
-            placeholder={'Halo *{{nama}}* 👋\n\nPesanan _{{order}}_ sudah dikirim.'}></textarea>
+            placeholder={'Halo *{{nama}}*,\n\nPesanan _{{order}}_ sudah dikirim.'}></textarea>
         </div>
         {@render err('body')}
         {#if format === 'html'}
-          <div class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          <div class="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
             Isi ini berformat HTML (untuk email). WhatsApp menerima versi teksnya: lihat pratinjau.
-            <button type="button" onclick={htmlToWA} class="ml-auto cursor-pointer font-medium underline">Ubah jadi teks WA</button>
+            <button type="button" onclick={htmlToWA} class="ml-auto min-h-8 font-medium underline underline-offset-2">Ubah jadi teks WA</button>
           </div>
         {/if}
       </div>
     {:else}
       <div class="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Sumber isi WhatsApp">
-        {#each [[false, 'Otomatis dari email', format === 'html' ? 'HTML diubah ke format WA: tebal, miring, daftar, tautan.' : 'Memakai isi email apa adanya.'], [true, 'Tulis khusus WhatsApp', 'Lebih ringkas, dengan emoji dan format WA.']] as [val, title, desc]}
+        {#each [[false, 'Otomatis dari email', format === 'html' ? 'HTML diubah ke format WA: tebal, miring, daftar, tautan.' : 'Memakai isi email apa adanya.'], [true, 'Tulis khusus WhatsApp', 'Lebih ringkas, dengan format WA seperti *tebal* dan _miring_.']] as [val, title, desc]}
           <button type="button" role="radio" aria-checked={waCustom === val} onclick={() => (val && !waCustom ? customizeWA() : (waCustom = val))}
-            class="flex cursor-pointer gap-3 rounded-lg border p-3 text-left transition {waCustom === val ? 'border-brand bg-brand-soft/60' : 'border-line hover:bg-surface-2'}">
-            <span class="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border {waCustom === val ? 'border-brand' : 'border-line'}">
-              {#if waCustom === val}<span class="size-2 rounded-full bg-brand"></span>{/if}
+            class="flex gap-3 rounded-md border p-3 text-left transition {waCustom === val ? 'border-ink-3 bg-surface-2' : 'border-line hover:bg-surface-2'}">
+            <span class="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border {waCustom === val ? 'border-ink' : 'border-line-2'}">
+              {#if waCustom === val}<span class="size-2 rounded-full bg-ink"></span>{/if}
             </span>
-            <span><span class="block text-sm font-medium">{title}</span><span class="mt-0.5 block text-xs text-ink-3">{desc}</span></span>
+            <span><span class="block text-sm font-medium text-ink">{title}</span><span class="mt-0.5 block text-xs text-ink-3">{desc}</span></span>
           </button>
         {/each}
       </div>
@@ -203,13 +203,13 @@
         <div class={box(false)}>
           {@render toolbar(WA_TOOLS, 'wa_body', `${waBody.length} karakter`)}
           <textarea bind:this={els.wa_body} onfocus={() => (active = 'wa_body')} bind:value={waBody} rows="9" class={ta} aria-label="Isi khusus WhatsApp"
-            placeholder={'Halo *{{nama}}* 👋\n\nPesanan _{{order}}_ sudah dikirim.'}></textarea>
+            placeholder={'Halo *{{nama}}*,\n\nPesanan _{{order}}_ sudah dikirim.'}></textarea>
         </div>
         <p class="hint">Email tetap memakai isi di tab Email.</p>
       {:else}
-        <div class="rounded-lg bg-surface-2/60 px-3.5 py-3 text-sm text-ink-2">
-          WhatsApp akan menerima versi dari isi email: lihat pratinjau di samping.
-          <button type="button" onclick={customizeWA} class="mt-2 flex cursor-pointer items-center gap-1 text-xs font-medium text-brand hover:underline">
+        <div class="rounded-md bg-surface-2 px-3.5 py-3 text-sm text-ink-2">
+          WhatsApp akan menerima versi dari isi email: lihat pratinjau.
+          <button type="button" onclick={customizeWA} class="act mt-2 flex min-h-8 items-center gap-1 text-xs">
             <Icon name="pencil" size={12} />Sunting hasil otomatis sebagai isi WA khusus
           </button>
         </div>
@@ -221,9 +221,9 @@
       <div class="flex flex-wrap gap-1.5">
         {#each chips as v}
           <button type="button" onclick={() => insert(`{{${v}}}`)}
-            class="cursor-pointer rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink-2 transition hover:border-brand/50 hover:bg-brand-soft hover:text-brand">{`{{${v}}}`}</button>
+            class="min-h-8 rounded border border-line bg-white/[0.02] px-2 font-mono text-xs text-ink-2 transition hover:border-line-2 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11">{`{{${v}}}`}</button>
         {/each}
-        <button type="button" onclick={newVar} class="cursor-pointer rounded-md border border-dashed border-line px-2 py-1 text-xs text-ink-3 transition hover:border-brand/50 hover:text-brand">+ Variabel baru</button>
+        <button type="button" onclick={newVar} class="min-h-8 rounded border border-dashed border-line-2 px-2 text-xs text-ink-3 transition hover:border-ink-3 hover:text-ink pointer-coarse:min-h-11">+ Variabel baru</button>
       </div>
       <p class="hint mt-2">Nilai diisi per penerima: <span class="font-mono">nama</span> dari nama penerima, sisanya dari <span class="font-mono">vars</span>.</p>
     </div>

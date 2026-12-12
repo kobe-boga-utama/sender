@@ -111,7 +111,7 @@
   const chips = $derived([...new Set(['nama', ...vars])])
 
   // data contoh & pratinjau (dirender server, sama dengan pengiriman)
-  let sample = $state({ nama: 'Budi Santoso' })
+  let sample = $state({ nama: 'Nama Penerima' })
   let view = $state('wa') // wa | email
   $effect(() => {
     view = tab
@@ -141,56 +141,57 @@
 <svelte:window onkeydown={onKey} onbeforeunload={(e) => dirty && e.preventDefault()} />
 
 {#if loadError}
-  <a href="#/templates" class="link inline-flex items-center gap-1.5 text-sm"><Icon name="back" size={14} />Template</a>
-  <div class="card mt-4 grid place-items-center gap-2 px-4 py-16 text-center">
-    <p class="text-sm font-medium">{loadError}</p>
+  <a href="#/templates" class="link -ml-1 inline-flex min-h-10 items-center gap-1.5 px-1 text-sm"><Icon name="back" size={14} />Template</a>
+  <div class="card mt-4 grid place-items-center gap-2 px-4 py-16 text-center" role="alert">
+    <p class="text-sm font-medium text-ink">Template tidak bisa dibuka: {loadError}</p>
+    <p class="text-sm text-ink-3">Mungkin sudah dihapus. Pilih template lain dari daftar.</p>
     <a href="#/templates" class="btn btn-secondary mt-2">Kembali ke daftar</a>
   </div>
 {:else if !loaded}
-  <div class="grid gap-5 lg:grid-cols-12"><div class="card h-96 animate-pulse lg:col-span-7"></div><div class="card h-96 animate-pulse lg:col-span-5"></div></div>
+  <p class="text-sm text-ink-3" role="status">Memuat template…</p>
 {:else}
   <!-- header -->
-  <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3">
+  <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 sm:mb-6">
     <div class="min-w-0 flex-1">
       <nav class="flex items-center gap-1.5 text-sm text-ink-3">
-        <a href="#/templates" onclick={leave} class="link">Template</a><span>/</span>
+        <a href="#/templates" onclick={leave} class="link -my-2 inline-flex min-h-11 items-center">Template</a><span>/</span>
         <span class="truncate text-ink-2">{isNew && !meta ? 'Baru' : form.name}</span>
       </nav>
       <div class="mt-1 flex items-center gap-3">
-        <h1 class="truncate text-xl font-semibold tracking-tight">{form.name || 'Template baru'}</h1>
+        <h1 class="truncate text-xl font-medium sm:text-2xl">{form.name || 'Template baru'}</h1>
         {#if dirty}
-          <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="size-1.5 rounded-full bg-amber-500"></span>Belum disimpan</span>
+          <span class="inline-flex shrink-0 items-center gap-1.5 rounded bg-amber-400/10 px-2 py-0.5 text-xs font-medium text-amber-300"><span class="size-1.5 rounded-full bg-amber-400" aria-hidden="true"></span>Belum disimpan</span>
         {:else if meta}
-          <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"><span class="size-1.5 rounded-full bg-emerald-500"></span>{justSaved ? 'Tersimpan' : `Diubah ${relTime(meta.updated_at)}`}</span>
+          <span class="inline-flex shrink-0 items-center gap-1.5 rounded bg-emerald-400/10 px-2 py-0.5 text-xs font-medium text-emerald-300 max-sm:hidden"><span class="size-1.5 rounded-full bg-emerald-400" aria-hidden="true"></span>{justSaved ? 'Tersimpan' : `Diubah ${relTime(meta.updated_at)}`}</span>
         {/if}
       </div>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex w-full items-center gap-2 sm:w-auto">
       {#if meta}
-        <button onclick={remove} class="btn btn-ghost text-red-600 hover:bg-red-500/10 dark:text-red-400" title="Hapus template"><Icon name="trash" size={15} /></button>
+        <button onclick={remove} class="btn btn-ghost text-red-300 hover:bg-red-500/10" title="Hapus template" aria-label="Hapus template"><Icon name="trash" size={15} /></button>
         <a href="#/new?tpl={encodeURIComponent(meta.id)}" onclick={leave} class="btn btn-secondary"><Icon name="send" size={14} />Pakai</a>
       {/if}
-      <button onclick={save} disabled={busy || (!dirty && !!meta)} class="btn btn-primary min-w-28" title="Ctrl+S">
+      <button onclick={save} disabled={busy || (!dirty && !!meta)} class="btn btn-primary ml-auto min-w-28 sm:ml-0" title="Ctrl+S">
         <Icon name="check" size={15} />{busy ? 'Menyimpan…' : 'Simpan'}
       </button>
     </div>
   </div>
 
   {#if error}
-    <div class="mb-4 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-700 dark:text-red-300">
+    <div class="mb-4 flex items-start gap-2 rounded-md border border-red-400/30 bg-red-400/10 px-3.5 py-2.5 text-sm text-red-300" role="alert">
       <span class="font-medium">{error}</span>
     </div>
   {/if}
 
-  <div class="grid items-start gap-5 lg:grid-cols-12">
+  <div class="grid items-start gap-4 sm:gap-5 xl:grid-cols-12">
     <!-- editor -->
-    <div class="space-y-5 lg:col-span-7">
-      <section class="card p-5">
+    <div class="min-w-0 space-y-4 sm:space-y-5 xl:col-span-7">
+      <section class="card p-4 sm:p-5">
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
             <label class="label" for="t-name">Nama</label>
-            <input id="t-name" class="input font-mono {fieldErr.name ? 'border-red-500' : ''}" bind:value={form.name} maxlength="64" placeholder="pesanan-dikirim" />
-            {#if fieldErr.name}<p class="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErr.name}</p>{:else}<p class="hint mt-1">Unik · dipakai sebagai <span class="font-mono">template_id</span> di API</p>{/if}
+            <input id="t-name" class="input font-mono {fieldErr.name ? 'border-red-400' : ''}" bind:value={form.name} maxlength="64" placeholder="pesanan-dikirim" />
+            {#if fieldErr.name}<p class="mt-1 text-xs text-red-300">{fieldErr.name}</p>{:else}<p class="hint mt-1">Unik · dipakai sebagai <span class="font-mono">template_id</span> di API</p>{/if}
           </div>
           <div>
             <label class="label" for="t-desc">Keterangan <span class="hint">· opsional</span></label>
@@ -205,24 +206,24 @@
       </section>
 
       {#if meta}
-        <p class="text-xs text-ink-3">
-          ID <span class="font-mono">{meta.id}</span>{meta.created_by ? ` · dibuat oleh ${meta.created_by}` : ''} · <kbd class="rounded border border-line px-1 font-sans">Ctrl</kbd>+<kbd class="rounded border border-line px-1 font-sans">S</kbd> untuk menyimpan
+        <p class="text-xs break-all text-ink-3">
+          ID <span class="font-mono">{meta.id}</span>{meta.created_by ? ` · dibuat oleh ${meta.created_by}` : ''}<span class="max-md:hidden"> · <kbd class="rounded border border-line px-1 font-sans">Ctrl</kbd>+<kbd class="rounded border border-line px-1 font-sans">S</kbd> untuk menyimpan</span>
         </p>
       {/if}
     </div>
 
     <!-- pratinjau -->
-    <aside class="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+    <aside class="min-w-0 space-y-4 xl:sticky xl:top-8 xl:col-span-5">
       <MessagePreview result={preview} bind:view name={sample.nama} loading={previewing} />
 
       <section class="card p-4">
-        <h2 class="mb-1 text-xs font-medium tracking-wide text-ink-3 uppercase">Data contoh</h2>
+        <h2 class="mb-1 text-xs font-medium text-ink-3">Data contoh</h2>
         <p class="hint mb-3">Hanya untuk pratinjau, tidak disimpan.</p>
-        <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        <div class="grid gap-2.5 sm:grid-cols-2">
           {#each chips as v (v)}
             <label class="block">
               <span class="mb-1 block font-mono text-[11px] text-ink-3">{v}</span>
-              <input class="input py-1.5 text-xs" bind:value={sample[v]} placeholder={`[${v}]`} />
+              <input class="input py-1.5 text-sm" bind:value={sample[v]} placeholder={`[${v}]`} />
             </label>
           {/each}
         </div>

@@ -64,62 +64,62 @@
   }
 </script>
 
-<section class="card mb-3 p-3">
+<section class="card mb-3 p-4">
   <form onsubmit={add} class="flex flex-wrap items-end gap-2">
-    <label><span class="label">Kanal</span>
-      <select class="input w-auto" bind:value={addCh}><option value="wa">WhatsApp</option><option value="email">Email</option></select></label>
-    <label class="min-w-56 flex-1"><span class="label">Blokir alamat</span>
-      <input class="input" bind:value={addAddr} placeholder={addCh === 'wa' ? '0812…' : 'nama@contoh.id'} required /></label>
-    <button class="btn btn-secondary" disabled={!addAddr.trim()}><Icon name="ban" size={14} />Tambahkan</button>
+    <label class="max-sm:w-full"><span class="label">Kanal</span>
+      <select class="input sm:w-auto" bind:value={addCh}><option value="wa">WhatsApp</option><option value="email">Email</option></select></label>
+    <label class="w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1"><span class="label">Blokir alamat</span>
+      <input class="input" bind:value={addAddr} inputmode={addCh === 'wa' ? 'tel' : 'email'} placeholder={addCh === 'wa' ? '08xx…' : 'email@contoh.id'} required /></label>
+    <button class="btn btn-secondary max-sm:w-full" disabled={!addAddr.trim()}><Icon name="ban" size={14} />Blokir alamat</button>
   </form>
 </section>
 
 <div class="mb-3 flex flex-wrap items-center gap-2">
-  <div class="relative min-w-48 flex-1">
+  <div class="relative w-full min-w-0 sm:w-auto sm:min-w-48 sm:flex-1">
     <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="search" size={15} /></span>
     <input class="input pl-9" placeholder="Cari alamat…" bind:value={q} oninput={reload} aria-label="Cari alamat" />
   </div>
-  <select class="input w-auto" bind:value={channel} onchange={reload} aria-label="Kanal">
+  <select class="input w-auto flex-1 sm:flex-none" bind:value={channel} onchange={reload} aria-label="Kanal">
     <option value="">Semua kanal</option><option value="wa">WhatsApp</option><option value="email">Email</option>
   </select>
-  <select class="input w-auto" bind:value={reason} onchange={reload} aria-label="Alasan">
+  <select class="input w-auto flex-1 sm:flex-none" bind:value={reason} onchange={reload} aria-label="Alasan">
     <option value="">Semua alasan</option>
     {#each Object.entries(REASONS) as [k, l]}<option value={k}>{l}</option>{/each}
   </select>
 </div>
 
-{#if error}<p class="mb-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>{/if}
+{#if error}<p class="mb-3 rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-300" role="alert">{error}</p>{/if}
 
 <div class="card overflow-hidden">
   {#if items.length}
     <table class="w-full text-sm">
-      <thead class="bg-surface-2/60"><tr><th class="th">Alamat</th><th class="th">Kanal</th><th class="th">Alasan</th><th class="th">Sejak</th><th class="th"></th></tr></thead>
+      <thead class="bg-surface-2"><tr><th class="th">Alamat</th><th class="th hidden md:table-cell">Kanal</th><th class="th">Alasan</th><th class="th hidden md:table-cell">Sejak</th><th class="th"><span class="sr-only">Aksi</span></th></tr></thead>
       <tbody class="divide-y divide-line">
         {#each items as o (o.channel + o.address)}
-          <tr class="hover:bg-surface-2/50">
-            <td class="td font-mono text-xs">{o.address}</td>
-            <td class="td"><span class="inline-flex items-center gap-1.5 text-ink-2"><Icon name={o.channel === 'wa' ? 'chat' : 'mail'} size={14} />{o.channel === 'wa' ? 'WhatsApp' : 'Email'}</span></td>
-            <td class="td"><span class="rounded-full px-2 py-px text-[11px] font-medium {o.reason === 'bounce' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}">{REASONS[o.reason] ?? o.reason}</span></td>
-            <td class="td text-xs whitespace-nowrap text-ink-2">{fmtTime(o.created_at)}</td>
-            <td class="td text-right"><button onclick={() => remove(o)} class="text-xs font-medium text-brand hover:underline">Izinkan lagi</button></td>
+          <tr class="hover:bg-surface-2">
+            <td class="td max-w-0 md:max-w-none"><span class="mono block truncate text-xs text-ink">{o.address}</span><span class="mt-0.5 flex items-center gap-1 text-xs text-ink-3 md:hidden"><Icon name={o.channel === 'wa' ? 'chat' : 'mail'} size={12} />{o.channel === 'wa' ? 'WhatsApp' : 'Email'} · {fmtTime(o.created_at)}</span></td>
+            <td class="td hidden md:table-cell"><span class="inline-flex items-center gap-1.5 text-ink-2"><Icon name={o.channel === 'wa' ? 'chat' : 'mail'} size={14} />{o.channel === 'wa' ? 'WhatsApp' : 'Email'}</span></td>
+            <td class="td"><span class="rounded px-2 py-px text-[11px] font-medium whitespace-nowrap {o.reason === 'bounce' ? 'bg-red-400/10 text-red-300' : 'bg-amber-400/10 text-amber-300'}">{REASONS[o.reason] ?? o.reason}</span></td>
+            <td class="td hidden text-xs whitespace-nowrap text-ink-2 md:table-cell">{fmtTime(o.created_at)}</td>
+            <td class="td text-right"><button onclick={() => remove(o)} class="act text-xs whitespace-nowrap">Izinkan lagi</button></td>
           </tr>
         {/each}
       </tbody>
     </table>
   {:else}
-    <div class="grid place-items-center gap-2 px-4 py-14 text-center">
-      <span class="grid size-11 place-items-center rounded-full bg-surface-2 text-ink-3"><Icon name="ban" size={20} /></span>
-      <p class="text-sm font-medium">{loaded ? 'Tidak ada alamat opt-out' : 'Memuat…'}</p>
+    <div class="grid place-items-center gap-2 px-4 py-14 text-center" role={loaded ? undefined : 'status'}>
+      <p class="text-sm font-medium text-ink">{loaded ? 'Tidak ada alamat opt-out' : 'Memuat daftar opt-out…'}</p>
+      {#if loaded}<p class="max-w-md text-sm text-ink-3">Alamat masuk ke sini saat penerima berhenti berlangganan, email memantul, atau Anda blokir lewat form di atas.</p>{/if}
     </div>
   {/if}
 </div>
 
 {#if total > PAGE}
-  <div class="mt-3 flex items-center justify-between text-sm text-ink-2">
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
     <span class="tabular-nums">{offset + 1}–{Math.min(offset + PAGE, total)} dari {total}</span>
     <div class="flex gap-2">
-      <button disabled={offset === 0} onclick={() => { offset -= PAGE; load() }} class="btn btn-secondary py-1.5">Sebelumnya</button>
-      <button disabled={offset + PAGE >= total} onclick={() => { offset += PAGE; load() }} class="btn btn-secondary py-1.5">Berikutnya</button>
+      <button disabled={offset === 0} onclick={() => { offset -= PAGE; load() }} class="btn btn-secondary">Sebelumnya</button>
+      <button disabled={offset + PAGE >= total} onclick={() => { offset += PAGE; load() }} class="btn btn-secondary">Berikutnya</button>
     </div>
   </div>
 {/if}

@@ -233,7 +233,7 @@
     csvNote = null
   }
 
-  const SAMPLE = 'Budi Santoso, 081234567890, budi@contoh.id, order=INV-001\nSari Dewi, +628111222333, , order=INV-002\nTono, , tono@contoh.id, order=INV-003'
+  const SAMPLE = 'Nama Penerima, 08xxxxxxxxxx, email@contoh.id, order=INV-001\nNama Kedua, +628xxxxxxxxxx, , order=INV-002\nNama Ketiga, , email2@contoh.id, order=INV-003'
 
   // jadwal
   let scheduled = $state(false)
@@ -257,7 +257,7 @@
     const r = current
     const recipient = r
       ? toRecipient(r)
-      : { name: 'Budi Santoso', vars: Object.fromEntries(usedVars.map((v) => [v, `[${v}]`])) }
+      : { name: 'Nama Penerima', vars: Object.fromEntries(usedVars.map((v) => [v, `[${v}]`])) }
     const req = { channels: [wa && 'wa', email && 'email'].filter(Boolean), subject, body, format, wa_body: waCustom ? waBody : '', wa_session: waSession || undefined, recipient }
     previewing = true
     const t = setTimeout(async () => {
@@ -311,31 +311,28 @@
     }
   }
 
-  const step = () => `grid size-6 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand`
+  const step = () => `grid size-6 shrink-0 place-items-center rounded-full border border-line-2 text-xs text-ink-2 tabular-nums`
 </script>
 
 <!-- header -->
-<div class="mb-3">
-  <nav class="flex items-center gap-1.5 text-sm text-ink-3">
-    <a href="#/history" class="link">Riwayat</a><span>/</span><span class="text-ink-2">Buat broadcast</span>
-  </nav>
-  <h1 class="mt-1 text-xl font-semibold tracking-tight">Buat broadcast</h1>
-  <p class="mt-1 text-sm text-ink-2">Satu pesan ke banyak penerima lewat WhatsApp, Email, atau keduanya.</p>
+<div class="mb-4 sm:mb-6">
+  <h1 class="text-xl font-medium sm:text-2xl">Buat broadcast</h1>
+  <p class="mt-1 text-sm text-ink-3">Satu pesan ke banyak penerima lewat WhatsApp, Email, atau keduanya.</p>
 </div>
 
-<form onsubmit={submit} class="grid items-start gap-5 lg:grid-cols-12">
-  <div class="min-w-0 space-y-5 lg:col-span-7">
+<form onsubmit={submit} class="grid items-start gap-4 sm:gap-5 xl:grid-cols-12">
+  <div class="min-w-0 space-y-4 sm:space-y-5 xl:col-span-7">
     <!-- 1. kanal -->
-    <section class="card p-5">
-      <h2 class="mb-3 flex items-center gap-2.5 text-sm font-semibold"><span class={step(1)}>1</span>Kanal</h2>
-      <div class="grid grid-cols-2 gap-3">
+    <section class="card p-4 sm:p-5">
+      <h2 class="mb-3 flex items-center gap-2.5 text-sm font-medium"><span class={step(1)}>1</span>Kanal</h2>
+      <div class="grid gap-3 min-[26rem]:grid-cols-2">
         {#each [['wa', 'chat', 'WhatsApp', 'Lewat sesi WAHA'], ['email', 'mail', 'Email', 'Lewat SMTP']] as [key, icon, label, sub]}
           {@const on = key === 'wa' ? wa : email}
           <button type="button" role="checkbox" aria-checked={on} onclick={() => (key === 'wa' ? (wa = !wa) : (email = !email))}
-            class="flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition {on ? 'border-brand bg-brand-soft/60' : 'border-line hover:bg-surface-2'}">
-            <span class="grid size-9 place-items-center rounded-lg {on ? 'bg-brand text-brand-ink' : 'bg-surface-2 text-ink-3'}"><Icon name={icon} size={17} /></span>
-            <span class="min-w-0 flex-1"><span class="block text-sm font-medium">{label}</span><span class="block text-xs text-ink-3">{sub}</span></span>
-            <span class="grid size-4.5 shrink-0 place-items-center rounded border {on ? 'border-brand bg-brand text-brand-ink' : 'border-line'}">
+            class="flex items-center gap-3 rounded-md border p-3 text-left transition {on ? 'border-ink-3 bg-surface-2' : 'border-line hover:bg-surface-2'}">
+            <span class="grid size-9 place-items-center rounded-md {on ? 'bg-surface-3 text-ink' : 'bg-surface-2 text-ink-3'}"><Icon name={icon} size={17} /></span>
+            <span class="min-w-0 flex-1"><span class="block text-sm font-medium text-ink">{label}</span><span class="block text-xs text-ink-3">{sub}</span></span>
+            <span class="grid size-4.5 shrink-0 place-items-center rounded border {on ? 'border-ink bg-ink text-canvas' : 'border-line-2'}">
               {#if on}<Icon name="check" size={11} />{/if}
             </span>
           </button>
@@ -351,138 +348,138 @@
             {/each}
           </select>
           {#if sessInfo && sessInfo.status !== 'WORKING'}
-            <p class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">Sesi {sessInfo.name} berstatus {sessInfo.status}; pesan menunggu di antrean sampai sesi WORKING.</p>
+            <p class="mt-1.5 text-xs text-amber-300">Sesi {sessInfo.name} berstatus {sessInfo.status}; pesan menunggu di antrean sampai sesi WORKING.</p>
           {:else}
             {@const used = waUsed[waSession || waDefault] ?? 0}
             <p class="hint mt-1.5">Terkirim hari ini lewat sesi ini: {used} dari batas {waLimit}. Sisa antrean ditahan sampai besok.</p>
           {/if}
         </div>
       {/if}
-      {#if !wa && !email}<p class="mt-2 text-xs text-red-600 dark:text-red-400">Pilih minimal satu kanal.</p>{/if}
+      {#if !wa && !email}<p class="mt-2 text-xs text-red-300">Pilih minimal satu kanal.</p>{/if}
     </section>
 
     <!-- 2. isi -->
     <section class="card overflow-hidden">
-      <div class="border-b border-line p-5">
-        <h2 class="mb-3 flex items-center gap-2.5 text-sm font-semibold"><span class={step(2)}>2</span>Isi pesan</h2>
+      <div class="border-b border-line p-4 sm:p-5">
+        <h2 class="mb-3 flex items-center gap-2.5 text-sm font-medium"><span class={step(2)}>2</span>Isi pesan</h2>
         <div class="flex flex-wrap gap-2">
-          <div class="relative min-w-56 flex-1">
+          <div class="relative w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1">
             <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="file" size={15} /></span>
             <select class="input appearance-none pl-9" value={templateId} onchange={(e) => useTemplate(e.currentTarget.value)} aria-label="Template">
               <option value="">Tanpa template: tulis sendiri</option>
               {#each templates as t (t.id)}<option value={t.id}>{t.name}{t.description ? `: ${t.description}` : ''}</option>{/each}
             </select>
           </div>
-          <button type="button" onclick={saveAsTemplate} disabled={!body.trim()} class="btn btn-secondary" title="Simpan isi sekarang sebagai template baru">Simpan sebagai template</button>
+          <button type="button" onclick={saveAsTemplate} disabled={!body.trim()} class="btn btn-secondary w-full sm:w-auto" title="Simpan isi sekarang sebagai template baru">Simpan sebagai template</button>
         </div>
         {#if tplObj}
           <p class="mt-2 flex flex-wrap items-center gap-2 text-xs">
-            <span class="inline-flex items-center gap-1 rounded-md bg-brand-soft px-2 py-0.5 font-medium text-brand">Template · {tplObj.name}</span>
-            {#if edited}<span class="text-amber-700 dark:text-amber-300">Diubah: perubahan hanya berlaku untuk broadcast ini</span>{/if}
+            <span class="chip">Template · {tplObj.name}</span>
+            {#if edited}<span class="text-amber-300">Diubah: perubahan hanya berlaku untuk broadcast ini</span>{/if}
             <a href="#/templates/{tplObj.id}" class="link ml-auto">Buka template</a>
           </p>
         {:else if tplNote}
           <p class="mt-2 text-xs text-ink-3">{tplNote}</p>
         {:else if !templates.length}
-          <p class="mt-2 text-xs text-ink-3">Belum ada template · <a href="#/templates" class="text-brand hover:underline">buat di menu Template</a></p>
+          <p class="mt-2 text-xs text-ink-3">Belum ada template · <a href="#/templates" class="act">buat di menu Template</a></p>
         {/if}
       </div>
       <BodyEditor bind:subject bind:body bind:format bind:waBody bind:waCustom bind:tab {wa} {email} {fieldErr} extraVars={recipientVars} />
       <Attachments bind:items={attachments} bind:limits bind:blocking={attBlock} {wa} {email} />
-      {#if fieldErr.attachments}<p class="-mt-3 px-5 pb-4 text-xs text-red-600 dark:text-red-400">{fieldErr.attachments}</p>{/if}
+      {#if fieldErr.attachments}<p class="-mt-3 px-4 pb-4 text-xs text-red-300 sm:px-5">{fieldErr.attachments}</p>{/if}
     </section>
 
     <!-- 3. penerima -->
-    <section class="card p-5">
-      <div class="mb-3 flex items-center justify-between gap-2">
-        <h2 class="flex items-center gap-2.5 text-sm font-semibold"><span class={step(3)}>3</span>Penerima</h2>
+    <section class="card p-4 sm:p-5">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="flex items-center gap-2.5 text-sm font-medium"><span class={step(3)}>3</span>Penerima</h2>
         <div class="flex items-center gap-3">
           {#if !recipientsText}
-            <button type="button" onclick={() => (recipientsText = SAMPLE)} class="cursor-pointer text-xs font-medium text-brand hover:underline">Isi contoh</button>
+            <button type="button" onclick={() => (recipientsText = SAMPLE)} class="act text-xs">Isi contoh</button>
           {/if}
-          <button type="button" onclick={() => csvInput.click()} class="btn btn-ghost px-2 py-1 text-xs"><Icon name="upload" size={13} />Impor CSV</button>
+          <button type="button" onclick={() => csvInput.click()} class="btn btn-secondary text-xs"><Icon name="upload" size={13} />Impor CSV</button>
           <input bind:this={csvInput} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" class="hidden" onchange={onCSVPicked} />
         </div>
       </div>
       {#if contactTags.length || cIds.length}
-        <div class="mb-4 rounded-lg border border-line p-3">
+        <div class="mb-4 rounded-md border border-line p-3">
           <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
             <span class="inline-flex items-center gap-1 font-medium text-ink-2"><Icon name="users" size={13} />Dari kontak</span>
-            {#if useContacts}<span class="rounded-md bg-brand-soft px-2 py-0.5 font-medium text-brand tabular-nums">±{cTotal} kontak</span>{/if}
+            {#if useContacts}<span class="chip tabular-nums">±{cTotal} kontak</span>{/if}
             <a href="#/contacts" class="link ml-auto">Kelola kontak</a>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             {#each contactTags as t (t.tag)}
               {@const on = cTags.includes(t.tag)}
               <button type="button" onclick={() => toggleCTag(t.tag)}
-                class="cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset transition {on ? 'bg-brand text-brand-ink ring-brand' : 'bg-surface text-ink-2 ring-line hover:bg-surface-2'}">
+                aria-pressed={on} class="min-h-8 rounded-full px-3 text-xs font-medium ring-1 ring-inset transition pointer-coarse:min-h-11 {on ? 'bg-ink text-canvas ring-ink' : 'bg-white/5 text-ink-2 ring-line-2 hover:bg-surface-2'}">
                 {t.tag} <span class="tabular-nums opacity-70">{t.count}</span>
               </button>
             {/each}
             {#if cTags.length > 1}
-              <select class="input ml-1 w-auto py-0.5 text-xs" bind:value={cMatch} aria-label="Mode tag">
+              <select class="input ml-1 w-auto py-1 text-xs" bind:value={cMatch} aria-label="Mode tag">
                 <option value="any">salah satu tag</option><option value="all">semua tag</option>
               </select>
             {/if}
           </div>
           {#if cIds.length}
             <p class="mt-2 flex items-center gap-2 text-xs text-ink-2">{cIds.length} kontak dipilih dari halaman Kontak
-              <button type="button" class="cursor-pointer text-ink-3 hover:text-ink" onclick={() => (cIds = [])}>hapus</button></p>
+              <button type="button" class="act" onclick={() => (cIds = [])}>Lepas pilihan</button></p>
           {/if}
           <p class="hint mt-2">Nama, nomor, email, dan variabel diambil dari kontak; kontak yang opt-out dilewati. Bisa digabung dengan daftar di bawah.</p>
         </div>
       {/if}
-      <div role="group" aria-label="Kotak penerima, bisa menerima file CSV" class="relative overflow-hidden rounded-lg border focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20 {dragging ? 'border-brand ring-2 ring-brand/20' : 'border-line'}"
+      <div role="group" aria-label="Kotak penerima, bisa menerima file CSV" class="relative overflow-hidden rounded-md border focus-within:border-focus {dragging ? 'border-ink ring-2 ring-white/15' : 'border-line'}"
         ondragover={(e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); dragging = true } }}
         ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) dragging = false }}
         ondrop={onDrop}>
         {#if dragging}
-          <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-brand-soft/80 text-sm font-medium text-brand">Lepaskan file CSV untuk mengimpor penerima</div>
+          <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-surface-2/90 text-sm font-medium text-ink">Lepaskan file CSV untuk mengimpor penerima</div>
         {/if}
-        <div class="flex items-center gap-3 border-b border-line bg-surface-2/50 px-3 py-1.5 font-mono text-[11px] text-ink-3">
+        <div class="flex items-center gap-3 overflow-x-auto border-b border-line bg-surface-2 px-3 py-1.5 font-mono text-[11px] whitespace-nowrap text-ink-3" aria-hidden="true">
           <span>nama</span><span>·</span><span>nomor / id grup</span><span>·</span><span>email</span><span>·</span><span>var=nilai …</span><span>·</span><span>mention=…</span>
         </div>
         <textarea bind:value={recipientsText} rows="7" aria-label="Daftar penerima"
-          class="block w-full resize-y bg-surface px-3 py-2.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
+          class="block w-full resize-y bg-surface px-3 py-2.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none pointer-coarse:text-base"
           placeholder={SAMPLE}></textarea>
       </div>
       {#if csvNote?.error}
-        <p class="mt-2 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+        <p class="mt-2 flex items-start gap-2 rounded-md bg-red-400/10 px-3 py-2 text-xs text-red-300" role="alert">
           <span class="flex-1">{csvNote.error}</span>
-          <button type="button" class="cursor-pointer opacity-70 hover:opacity-100" onclick={() => (csvNote = null)} aria-label="Tutup">✕</button>
+          <button type="button" class="-my-1 grid size-8 place-items-center rounded-md opacity-80 hover:bg-white/5 hover:opacity-100" onclick={() => (csvNote = null)} aria-label="Tutup pesan"><Icon name="x" size={14} /></button>
         </p>
       {:else if csvNote}
-        <div class="mt-2 flex items-start gap-2 rounded-lg bg-brand-soft/60 px-3 py-2 text-xs">
+        <div class="mt-2 flex items-start gap-2 rounded-md bg-surface-2 px-3 py-2 text-xs" role="status">
           <div class="flex-1">
-            <p class="font-medium">{csvNote.count} penerima dari <span class="font-mono">{csvNote.file}</span> {csvNote.appended ? 'ditambahkan di akhir kotak' : 'dimasukkan ke kotak'}. Periksa lalu edit bila perlu.</p>
+            <p class="font-medium text-ink">{csvNote.count} penerima dari <span class="font-mono">{csvNote.file}</span> {csvNote.appended ? 'ditambahkan di akhir kotak' : 'dimasukkan ke kotak'}. Periksa lalu edit bila perlu.</p>
             {#each csvNote.notes as n}<p class="text-ink-2">{n}</p>{/each}
           </div>
-          {#if recipientsText === csvNote.after}<button type="button" class="cursor-pointer font-medium text-brand hover:underline" onclick={undoCSV}>Batalkan</button>{/if}
-          <button type="button" class="cursor-pointer text-ink-3 hover:text-ink" onclick={() => (csvNote = null)} aria-label="Tutup">✕</button>
+          {#if recipientsText === csvNote.after}<button type="button" class="act" onclick={undoCSV}>Batalkan</button>{/if}
+          <button type="button" class="-my-1 grid size-8 place-items-center rounded-md text-ink-3 hover:bg-white/5 hover:text-ink" onclick={() => (csvNote = null)} aria-label="Tutup pesan"><Icon name="x" size={14} /></button>
         </div>
       {/if}
       <p class="hint mt-1.5">
         Impor CSV (atau seret file ke kotak): header <span class="font-mono">nama, nomor, email</span>, kolom lain menjadi variabel.
         Satu penerima per baris, kolom boleh kosong. Nomor lokal 08… otomatis menjadi 628….
-        Kirim ke grup WhatsApp dengan id grup (<span class="font-mono">120363…@g.us</span>, lihat <a href="#/groups" class="text-brand hover:underline">Grup WA</a>).
+        Kirim ke grup WhatsApp dengan id grup (<span class="font-mono">120363…@g.us</span>, lihat <a href="#/groups" class="act">Grup WA</a>).
         <span class="font-mono">mention=0812…;0813…</span> menyebut anggota, <span class="font-mono">mention=all</span> semua anggota grup;
         posisinya bisa diatur dengan <span class="font-mono">{'{{mention}}'}</span>, bila tidak ditulis ditaruh di akhir pesan.
       </p>
 
       {#if parsed.length}
         <div class="mt-4 flex flex-wrap gap-2 text-xs">
-          <span class="rounded-md bg-surface-2 px-2 py-1 font-medium tabular-nums">{parsed.length} penerima</span>
-          {#if wa}<span class="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 font-medium text-emerald-700 tabular-nums dark:text-emerald-300"><Icon name="chat" size={11} />{stats.wa} WhatsApp</span>{/if}
-          {#if email}<span class="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-1 font-medium text-sky-700 tabular-nums dark:text-sky-300"><Icon name="mail" size={11} />{stats.email} email</span>{/if}
-          {#if stats.invalid}<span class="rounded-md bg-red-500/10 px-2 py-1 font-medium text-red-700 tabular-nums dark:text-red-300">{stats.invalid} perlu dicek</span>{/if}
+          <span class="rounded bg-surface-2 px-2 py-1 font-medium text-ink tabular-nums">{parsed.length} penerima</span>
+          {#if wa}<span class="inline-flex items-center gap-1 rounded bg-surface-2 px-2 py-1 font-medium text-ink-2 tabular-nums"><Icon name="chat" size={11} />{stats.wa} WhatsApp</span>{/if}
+          {#if email}<span class="inline-flex items-center gap-1 rounded bg-surface-2 px-2 py-1 font-medium text-ink-2 tabular-nums"><Icon name="mail" size={11} />{stats.email} email</span>{/if}
+          {#if stats.invalid}<span class="rounded bg-red-400/10 px-2 py-1 font-medium text-red-300 tabular-nums">{stats.invalid} perlu dicek</span>{/if}
         </div>
         {#if stats.missingVars.length}
-          <p class="mt-2 text-xs text-amber-700 dark:text-amber-300">
+          <p class="mt-2 text-xs text-amber-300">
             Sebagian penerima belum punya nilai untuk {stats.missingVars.map((v) => `{{${v}}}`).join(', ')}: bagian itu akan kosong.
           </p>
         {/if}
 
-        <div class="mt-3 overflow-hidden rounded-lg border border-line">
+        <div class="mt-3 overflow-hidden rounded-md border border-line">
           <div class="max-h-64 overflow-auto">
             <table class="w-full text-xs">
               <thead class="sticky top-0 bg-surface-2">
@@ -490,12 +487,12 @@
               </thead>
               <tbody class="divide-y divide-line">
                 {#each parsed as r, i (r.line)}
-                  <tr onclick={() => (pick = i)} class="cursor-pointer transition {pick === i ? 'bg-brand-soft/60' : 'hover:bg-surface-2/60'} {r.issues.length ? 'text-red-700 dark:text-red-300' : ''}" title={r.issues.join(', ') || 'Klik untuk pratinjau'}>
+                  <tr onclick={() => (pick = i)} class="cursor-pointer transition {pick === i ? 'bg-surface-3' : 'hover:bg-surface-2'} {r.issues.length ? 'text-red-300' : ''}" title={r.issues.join(', ') || 'Klik untuk pratinjau'}>
                     <td class="px-3 py-1.5 text-ink-3 tabular-nums">{r.line}</td>
-                    <td class="max-w-32 truncate px-3 py-1.5 font-medium">{r.name || '—'}</td>
-                    <td class="px-3 py-1.5 font-mono {wa ? '' : 'opacity-40'}">{#if r.group}<span class="mr-1 rounded bg-emerald-500/10 px-1 font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-300">grup</span>{/if}{r.phone || '—'}</td>
-                    <td class="max-w-40 truncate px-3 py-1.5 {email ? '' : 'opacity-40'}">{r.email || '—'}</td>
-                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{[...Object.entries(r.vars).map(([k, v]) => `${k}=${v}`), ...(r.mentions.length ? [r.mentions.map((m) => '@' + m.replace(/^@/, '')).join(' ')] : [])].join(' ') || '—'}</td>
+                    <td class="max-w-32 truncate px-3 py-1.5 font-medium">{r.name || '–'}</td>
+                    <td class="px-3 py-1.5 font-mono {wa ? '' : 'opacity-40'}">{#if r.group}<span class="mr-1 rounded bg-emerald-500/10 px-1 font-sans text-[10px] font-medium text-emerald-300">grup</span>{/if}{r.phone || '–'}</td>
+                    <td class="max-w-40 truncate px-3 py-1.5 {email ? '' : 'opacity-40'}">{r.email || '–'}</td>
+                    <td class="max-w-40 truncate px-3 py-1.5 font-mono text-ink-3">{[...Object.entries(r.vars).map(([k, v]) => `${k}=${v}`), ...(r.mentions.length ? [r.mentions.map((m) => '@' + m.replace(/^@/, '')).join(' ')] : [])].join(' ') || '–'}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -506,32 +503,32 @@
     </section>
 
     <!-- 4. jadwal -->
-    <section class="card p-5">
-      <h2 class="mb-3 flex items-center gap-2.5 text-sm font-semibold"><span class={step(4)}>4</span>Waktu kirim</h2>
+    <section class="card p-4 sm:p-5">
+      <h2 class="mb-3 flex items-center gap-2.5 text-sm font-medium"><span class={step(4)}>4</span>Waktu kirim</h2>
       <div class="flex flex-wrap items-center gap-3">
-        <div class="flex rounded-lg border border-line bg-surface-2/60 p-0.5 text-sm font-medium" role="radiogroup" aria-label="Waktu kirim">
+        <div class="flex rounded-md border border-line bg-surface-2 p-0.5 text-sm font-medium" role="radiogroup" aria-label="Waktu kirim">
           {#each [[false, 'send', 'Sekarang'], [true, 'clock', 'Jadwalkan']] as [v, icon, l]}
             <button type="button" role="radio" aria-checked={scheduled === v} onclick={() => (scheduled = v)}
-              class="flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 transition {scheduled === v ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'}"><Icon name={icon} size={14} />{l}</button>
+              class="flex items-center gap-1.5 rounded px-3 py-1.5 transition {scheduled === v ? 'bg-surface-3 text-ink' : 'text-ink-3 hover:text-ink'}"><Icon name={icon} size={14} />{l}</button>
           {/each}
         </div>
         {#if scheduled}
-          <input type="datetime-local" class="input w-auto" bind:value={schedule} min={minDate} aria-label="Tanggal & jam kirim" />
+          <input type="datetime-local" class="input w-full sm:w-auto" bind:value={schedule} min={minDate} aria-label="Tanggal dan jam kirim" />
         {/if}
       </div>
     </section>
   </div>
 
   <!-- samping -->
-  <aside class="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5">
-    <MessagePreview result={preview} bind:view {wa} {email} attachments={attachments.filter((a) => a.status !== 'error')} captionMax={limits?.wa_caption_max ?? 1024} linkOver={limits?.wa_file_as_link ? limits.wa_max_file_bytes : Infinity} linkBase={limits?.public_url} name={current?.name || (parsed.length ? '' : 'Budi Santoso')} to={current?.email} loading={previewing}>
+  <aside class="min-w-0 space-y-4 xl:sticky xl:top-8 xl:col-span-5">
+    <MessagePreview result={preview} bind:view {wa} {email} attachments={attachments.filter((a) => a.status !== 'error')} captionMax={limits?.wa_caption_max ?? 1024} linkOver={limits?.wa_file_as_link ? limits.wa_max_file_bytes : Infinity} linkBase={limits?.public_url} name={current?.name || (parsed.length ? '' : 'Nama Penerima')} to={current?.email} loading={previewing}>
       {#snippet header()}
         <div class="flex items-center gap-2 text-xs">
           {#if parsed.length}
             <span class="text-ink-3">Penerima</span>
-            <button type="button" onclick={() => (pick = (pick - 1 + parsed.length) % parsed.length)} disabled={parsed.length < 2} class="btn btn-ghost px-1.5 py-0.5" aria-label="Sebelumnya"><Icon name="back" size={13} /></button>
+            <button type="button" onclick={() => (pick = (pick - 1 + parsed.length) % parsed.length)} disabled={parsed.length < 2} class="btn btn-ghost size-8 p-0" aria-label="Penerima sebelumnya"><Icon name="back" size={13} /></button>
             <span class="min-w-0 truncate font-medium">{current?.name || `Baris ${current?.line}`}</span>
-            <button type="button" onclick={() => (pick = (pick + 1) % parsed.length)} disabled={parsed.length < 2} class="btn btn-ghost px-1.5 py-0.5" aria-label="Berikutnya"><Icon name="arrow" size={13} /></button>
+            <button type="button" onclick={() => (pick = (pick + 1) % parsed.length)} disabled={parsed.length < 2} class="btn btn-ghost size-8 p-0" aria-label="Penerima berikutnya"><Icon name="arrow" size={13} /></button>
             <span class="ml-auto text-ink-3 tabular-nums">{pick + 1} / {parsed.length}</span>
           {:else}
             <span class="text-ink-3">Contoh data: tambahkan penerima untuk melihat isi sebenarnya</span>
@@ -540,10 +537,10 @@
       {/snippet}
     </MessagePreview>
 
-    <section class="card p-5">
-      <h2 class="mb-3 text-xs font-medium tracking-wide text-ink-3 uppercase">Ringkasan</h2>
+    <section class="card p-4 sm:p-5">
+      <h2 class="mb-3 text-xs font-medium text-ink-3">Ringkasan</h2>
       <dl class="space-y-2 text-sm">
-        <div class="flex justify-between gap-3"><dt class="text-ink-2">Kanal</dt><dd class="font-medium">{[wa && 'WhatsApp', email && 'Email'].filter(Boolean).join(' + ') || '—'}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-2">Kanal</dt><dd class="font-medium">{[wa && 'WhatsApp', email && 'Email'].filter(Boolean).join(' + ') || '–'}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Penerima</dt><dd class="font-medium tabular-nums">{parsed.length}{#if useContacts}<span class="ml-1 font-normal text-ink-3">+ ±{cTotal} kontak</span>{/if}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Pesan terkirim</dt><dd class="font-medium tabular-nums">{deliveries}{#if wa && email}<span class="ml-1 font-normal text-ink-3">({stats.wa} WA · {stats.email} email)</span>{/if}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Waktu</dt><dd class="font-medium">{scheduled ? (schedule ? new Date(schedule).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : 'belum dipilih') : 'Sekarang'}</dd></div>
@@ -552,7 +549,7 @@
       </dl>
 
       {#if error}
-        <div class="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
+        <div class="mt-4 rounded-md border border-red-400/30 bg-red-400/10 p-3 text-sm text-red-300" role="alert">
           <p class="font-medium">{error}</p>
           {#if rowErr.length}
             <ul class="mt-1.5 list-disc space-y-0.5 pl-5 text-xs">
@@ -563,11 +560,22 @@
         </div>
       {/if}
 
-      <button disabled={busy || !canSend} class="btn btn-primary mt-4 w-full py-2.5 text-[15px]">
+      <button disabled={busy || !canSend} class="btn btn-primary mt-4 hidden min-h-11 w-full xl:inline-flex">
         <Icon name={scheduled ? 'clock' : 'send'} size={16} />{busy ? 'Memproses…' : scheduled ? 'Jadwalkan broadcast' : 'Kirim broadcast'}
       </button>
       {#if !parsed.length && !useContacts}<p class="mt-2 text-center text-xs text-ink-3">Tambahkan minimal satu penerima.</p>
-      {:else if attBlock}<p class="mt-2 text-center text-xs text-amber-700 dark:text-amber-300">{attBlock}.</p>{/if}
+      {:else if attBlock}<p class="mt-2 text-center text-xs text-amber-300">{attBlock}.</p>{/if}
     </section>
   </aside>
+
+  <!-- ponsel & tablet: tombol kirim selalu dalam jangkauan jempol; ruangnya dicadangkan oleh spacer di bawah -->
+  <div class="h-20 xl:hidden" aria-hidden="true"></div>
+  <div class="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:left-[var(--sidebar-w)] xl:hidden">
+    <div class="mx-auto flex max-w-[1200px] items-center gap-3">
+      <p class="min-w-0 flex-1 truncate text-xs text-ink-3"><span class="font-medium text-ink tabular-nums">{deliveries}</span> pesan{#if useContacts} + ±{cTotal} kontak{/if} · {scheduled ? 'terjadwal' : 'kirim sekarang'}</p>
+      <button disabled={busy || !canSend} class="btn btn-primary min-h-11 shrink-0 px-4">
+        <Icon name={scheduled ? 'clock' : 'send'} size={16} />{busy ? 'Memproses…' : scheduled ? 'Jadwalkan' : 'Kirim'}
+      </button>
+    </div>
+  </div>
 </form>

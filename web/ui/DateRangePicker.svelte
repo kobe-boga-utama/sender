@@ -180,7 +180,7 @@
 
 <div class="relative" bind:this={root}>
   <button type="button" onclick={() => (open ? close() : show())} aria-haspopup="dialog" aria-expanded={open}
-    class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:outline-none {open ? 'bg-surface-2' : ''}">
+    class="inline-flex min-h-9 items-center gap-2 rounded-md border border-line-2 bg-transparent px-3 text-sm text-ink transition hover:bg-surface-2 {open ? 'bg-surface-2' : ''}">
     <span class="text-ink-3"><Icon name="calendar" size={14} /></span>
     <span class="tabular-nums">{label}</span>
     <span class="text-ink-3 transition {open ? 'rotate-180' : ''}"><Icon name="chevron" size={14} /></span>
@@ -188,43 +188,43 @@
 
   {#if open}
     <div role="dialog" aria-label="Pilih periode" bind:this={pop}
-      class="absolute top-full left-0 z-30 mt-2 flex w-max max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl sm:flex-row">
+      class="absolute top-full left-0 z-30 mt-2 flex max-h-[calc(100dvh-8rem)] w-max max-w-[calc(100vw-2rem)] flex-col overflow-auto rounded-xl border border-line-2 bg-surface-2 shadow-[0_4px_32px_rgb(8_9_10/0.6)] sm:flex-row">
       <!-- preset -->
-      <div class="flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 sm:w-44 sm:flex-col sm:border-r sm:border-b-0">
+      <div class="flex shrink-0 gap-1 overflow-x-auto border-b border-line-2 p-2 sm:w-44 sm:flex-col sm:border-r sm:border-b-0">
         {#each presets as [k, text]}
           <button type="button" onclick={() => pickPreset(k)}
-            class="cursor-pointer rounded-lg px-3 py-2 text-left text-sm whitespace-nowrap transition {range === k ? 'bg-surface-2 font-medium text-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink'}">{text}</button>
+            class="min-h-10 rounded-md px-3 text-left text-sm whitespace-nowrap transition {range === k ? 'bg-surface-3 font-medium text-ink' : 'text-ink-2 hover:bg-surface-3 hover:text-ink'}">{text}</button>
         {/each}
       </div>
 
       <div class="min-w-0">
         <!-- ringkasan pilihan -->
-        <div class="flex items-center gap-3 border-b border-line px-5 py-3">
+        <div class="flex items-center gap-3 border-b border-line-2 px-4 py-3 sm:px-5">
           <div>
             <div class="text-xs text-ink-3">Dari</div>
-            <div class="text-sm font-medium tabular-nums">{start ? fmtDay(start) : '—'}</div>
+            <div class="text-sm font-medium tabular-nums">{start ? fmtDay(start) : '–'}</div>
           </div>
           <span class="text-ink-3"><Icon name="arrow" size={14} /></span>
           <div>
             <div class="text-xs text-ink-3">Sampai</div>
-            <div class="text-sm font-medium tabular-nums {start && !end ? 'text-brand' : ''}">{end ? fmtDay(end) : start ? 'Pilih tanggal' : '—'}</div>
+            <div class="text-sm font-medium tabular-nums {start && !end ? 'text-ink underline underline-offset-4' : ''}">{end ? fmtDay(end) : start ? 'Pilih tanggal' : '–'}</div>
           </div>
           {#if start && end}
-            <span class="ml-auto rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium tabular-nums text-ink-2">{daysBetween(start, end)} hari</span>
+            <span class="chip ml-auto tabular-nums">{daysBetween(start, end)} hari</span>
           {:else if !start}
             <span class="ml-auto text-xs text-ink-3">Semua waktu</span>
           {/if}
         </div>
 
         <!-- kalender -->
-        <div class="flex gap-8 p-4 sm:px-5 {fixed ? 'flex-col lg:flex-row' : ''}" role="presentation" onpointerleave={() => (hover = null)}>
+        <div class="flex gap-8 p-3 sm:p-4 sm:px-5 {fixed ? 'flex-col lg:flex-row' : ''}" role="presentation" onpointerleave={() => (hover = null)}>
           {#each months as month, mi}
             <div class={mi === 1 && !fixed ? 'hidden lg:block' : ''}>
               <div class="mb-2 flex h-9 items-center justify-between">
                 {#if mi === 0 && !fixed}
                   <button type="button" onclick={() => shift(-1)} disabled={!canPrev} class="btn btn-ghost size-8 p-0" aria-label="Bulan sebelumnya"><Icon name="left" size={16} /></button>
                 {:else}<span class="size-8"></span>{/if}
-                <span class="text-sm font-semibold capitalize">{fmtMonth(month)}</span>
+                <span class="text-sm font-medium text-ink capitalize">{fmtMonth(month)}</span>
                 <!-- tombol "berikutnya": di bulan kanan (layar lebar) atau bulan kiri (layar kecil) -->
                 {#if !fixed}
                   <button type="button" onclick={() => shift(1)} disabled={!canNext} aria-label="Bulan berikutnya"
@@ -237,11 +237,11 @@
                   {@const s = cellState(c)}
                   {@const future = blocked(c.d)}
                   <div class="py-0.5">
-                    <div class="h-9 {s.band ? 'bg-surface-2' : ''} {s.band && s.roundL ? 'rounded-l-lg' : ''} {s.band && s.roundR ? 'rounded-r-lg' : ''}">
+                    <div class="h-9 {s.band ? 'bg-surface-3' : ''} {s.band && s.roundL ? 'rounded-l-lg' : ''} {s.band && s.roundR ? 'rounded-r-lg' : ''}">
                       <button type="button" disabled={future} onclick={() => pickDay(c.d)} onpointerenter={() => (hover = c.d)}
                         aria-label={fmtFull(c.d)} aria-pressed={s.edge}
                         class="grid h-9 w-10 place-items-center rounded-lg text-sm tabular-nums transition
-                          {s.edge ? 'bg-ink font-semibold text-canvas' : future ? 'cursor-default text-ink-3/50' : `cursor-pointer hover:ring-1 hover:ring-line hover:ring-inset ${c.d === today && c.inMonth ? 'font-semibold text-brand' : c.inMonth ? 'text-ink' : 'text-ink-3'}`}">{c.n}</button>
+                          {s.edge ? 'bg-ink font-semibold text-canvas' : future ? 'cursor-default text-ink-3/50' : `cursor-pointer hover:ring-1 hover:ring-line-2 hover:ring-inset ${c.d === today && c.inMonth ? 'font-semibold text-ink underline underline-offset-4' : c.inMonth ? 'text-ink' : 'text-ink-3'}`}">{c.n}</button>
                     </div>
                   </div>
                 {/each}
@@ -250,7 +250,7 @@
           {/each}
         </div>
         {#if maxDays > 0}
-          <p class="border-t border-line px-5 py-2.5 text-xs text-ink-3">Riwayat disimpan {maxDays} hari, jadi hanya {maxDays} hari terakhir yang bisa dipilih.</p>
+          <p class="border-t border-line-2 px-4 py-2.5 text-xs text-ink-3 sm:px-5">Riwayat disimpan {maxDays} hari, jadi hanya {maxDays} hari terakhir yang bisa dipilih.</p>
         {/if}
       </div>
     </div>

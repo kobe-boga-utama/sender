@@ -23,25 +23,24 @@
   const CH = { wa: ['chat', 'WhatsApp'], email: ['mail', 'Email'] }
   const sum = (o, keys) => keys.reduce((a, k) => a + (o?.[k] ?? 0), 0)
   const DONE = ['sent', 'delivered', 'read']
-  const fmtAge = (s) => (!s ? '—' : s < 90 ? `${s} dtk` : `${Math.round(s / 60)} mnt`)
-  const fmtSec = (s) => (s == null ? '—' : s < 90 ? `${s.toFixed(1)} dtk` : `${Math.round(s / 60)} mnt`)
+  const fmtAge = (s) => (!s ? '–' : s < 90 ? `${s} dtk` : `${Math.round(s / 60)} mnt`)
+  const fmtSec = (s) => (s == null ? '–' : s < 90 ? `${s.toFixed(1)} dtk` : `${Math.round(s / 60)} mnt`)
   const max = $derived(Math.max(1, ...(d?.hourly ?? []).map((h) => h.sent + h.failed)))
   const hourLabel = (h) => `${new Date(h + ':00:00Z').getHours().toString().padStart(2, '0')}:00`
 </script>
 
-<section class="card mb-4 overflow-hidden">
-  <div class="flex items-center gap-2.5 px-4 py-2">
-    <span class="grid size-7 place-items-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400"><Icon name="send" size={14} /></span>
-    <h2 class="text-sm font-semibold">Antrean pesan</h2>
+<section class="card mb-4 overflow-hidden sm:mb-6">
+  <div class="flex flex-wrap items-baseline gap-x-2 px-4 py-3">
+    <h2 class="text-sm font-medium">Antrean pesan</h2>
     <span class="text-xs text-ink-3">24 jam terakhir</span>
   </div>
 
   {#if error}
-    <p class="border-t border-line px-4 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>
+    <p class="border-t border-line px-4 py-3 text-sm text-red-300" role="alert">Statistik antrean gagal dimuat: {error}. Dicoba lagi otomatis tiap 10 detik.</p>
   {:else if d}
     <div class="overflow-x-auto border-t border-line">
       <table class="w-full text-sm">
-        <thead class="bg-surface-2/60"><tr>
+        <thead class="bg-surface-2"><tr>
           <th class="th">Kanal</th><th class="th px-1.5 sm:px-3 text-right">Antre</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Mengirim</th><th class="th px-1.5 sm:px-3 text-right">Retry</th>
           <th class="th px-1.5 sm:px-3 text-right">Terkirim</th><th class="th px-1.5 sm:px-3 text-right">Gagal</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Batal</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Tertua</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Rata-rata kirim</th>
         </tr></thead>
@@ -55,9 +54,9 @@
               <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{by.sending ?? 0}</td>
               <td class="td px-1.5 sm:px-3 text-right font-semibold">{d.retrying[ch] ?? 0}</td>
               <td class="td px-1.5 sm:px-3 text-right font-semibold">{sum(by, DONE)}</td>
-              <td class="td px-1.5 sm:px-3 text-right font-semibold {by.failed ? 'text-red-600 dark:text-red-400' : ''}">{by.failed ?? 0}</td>
+              <td class="td px-1.5 sm:px-3 text-right font-semibold {by.failed ? 'text-red-300' : ''}">{by.failed ?? 0}</td>
               <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{sum(by, ['cancelled', 'skipped'])}</td>
-              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell {q.oldest_age_seconds > 900 ? 'text-red-600 dark:text-red-400' : ''}">{fmtAge(q.oldest_age_seconds)}</td>
+              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell {q.oldest_age_seconds > 900 ? 'text-red-300' : ''}">{fmtAge(q.oldest_age_seconds)}</td>
               <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{fmtSec(d.avg_send_seconds[ch])}</td>
             </tr>
           {/each}
@@ -68,14 +67,14 @@
     <div class="grid border-t border-line lg:grid-cols-5 lg:divide-x lg:divide-line">
       <div class="px-4 py-2.5 lg:col-span-3">
         <div class="mb-1.5 flex items-center justify-between text-xs text-ink-3">
-          <span>Throughput per jam</span>
-          <span class="flex items-center gap-3"><span class="flex items-center gap-1"><i class="size-2 rounded-sm bg-emerald-500"></i>Terkirim</span><span class="flex items-center gap-1"><i class="size-2 rounded-sm bg-red-500"></i>Gagal</span></span>
+          <span>Terkirim dan gagal per jam</span>
+          <span class="flex items-center gap-3"><span class="flex items-center gap-1"><i class="size-2 rounded-sm bg-emerald-400"></i>Terkirim</span><span class="flex items-center gap-1"><i class="size-2 rounded-sm bg-red-400"></i>Gagal</span></span>
         </div>
         <div class="flex h-16 items-end gap-0.5" role="img" aria-label="Throughput pesan 24 jam terakhir">
           {#each d.hourly as h}
-            <div class="flex h-full flex-1 flex-col justify-end" title="{hourLabel(h.hour)} — terkirim {h.sent}, gagal {h.failed}">
-              <div class="bg-red-500" style="height:{(h.failed / max) * 100}%"></div>
-              <div class="bg-emerald-500" style="height:{(h.sent / max) * 100}%"></div>
+            <div class="flex h-full flex-1 flex-col justify-end" title="{hourLabel(h.hour)}: terkirim {h.sent}, gagal {h.failed}">
+              <div class="bg-red-400" style="height:{(h.failed / max) * 100}%"></div>
+              <div class="bg-emerald-400" style="height:{(h.sent / max) * 100}%"></div>
             </div>
           {/each}
         </div>
@@ -90,11 +89,11 @@
             {/each}
           </ul>
         {:else}
-          <p class="text-xs text-ink-3">Tidak ada error.</p>
+          <p class="text-xs text-ink-3">Tidak ada pengiriman gagal dalam 24 jam terakhir.</p>
         {/if}
       </div>
     </div>
   {:else}
-    <p class="border-t border-line px-4 py-2 text-sm text-ink-3">Memuat…</p>
+    <p class="border-t border-line px-4 py-3 text-sm text-ink-3" role="status">Memuat statistik antrean…</p>
   {/if}
 </section>
