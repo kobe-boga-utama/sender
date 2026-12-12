@@ -6,6 +6,21 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+### Ditambahkan
+
+- **`callback_url`** di `POST /api/v1/messages`: worker mengirim event status delivery (`delivery.sent`, `delivered`,
+  `read`, `failed`, `skipped`, `bounced`) dan status akhir broadcast (`message.completed|partial|cancelled`) ke URL
+  klien, ditandatangani HMAC SHA-256 (`CALLBACK_SECRET`), dengan outbox, retry backoff, dan riwayat per broadcast
+  (`GET /api/v1/messages/{id}/callbacks`, kirim ulang yang gagal). Opsi anti-SSRF `CALLBACK_BLOCK_PRIVATE`.
+- **Bounce email**: penolakan alamat saat `RCPT TO` ditandai hard bounce; webhook `POST /webhooks/bounce` menerima
+  laporan JSON atau email DSN mentah. Hard bounce otomatis masuk opt-out; delivery menampilkan `bounce`.
+- **Kontak, tag & impor CSV**: buku kontak dengan variabel & tag, impor/ekspor CSV (upsert, laporan per baris,
+  dry-run), aksi massal, dan broadcast ke tag/kontak lewat field `contacts`. Menu **Kontak** di UI.
+- **Opt-out**: alasan opt-out (`unsubscribe`, `stop`, `bounce`, `manual`), API & tab UI untuk melihat, menambah, dan
+  menghapus alamat.
+- **Audit log**: jejak aksi UI, API, publik, dan sistem (menu **Audit**, `AUDIT_TTL_DAYS`).
+- Migrasi `0014_phase2`.
+
 ## [1.0.0] - 2026-12-11
 
 Rilis publik pertama Sender: layanan broadcast notifikasi WhatsApp & Email self-hosted dalam satu binary Go.

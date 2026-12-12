@@ -108,7 +108,7 @@ func (s *Store) Reset(ctx context.Context) (messages int64, err error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	for _, q := range []string{`DELETE FROM delivery_events`, `DELETE FROM deliveries`} {
+	for _, q := range []string{`DELETE FROM delivery_events`, `DELETE FROM callbacks`, `DELETE FROM deliveries`} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return 0, err
 		}

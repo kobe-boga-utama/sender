@@ -60,6 +60,17 @@ type Config struct {
 	// retensi riwayat
 	MessageTTL        time.Duration // broadcast selesai lebih tua dari ini dihapus (0 = tidak pernah)
 	RetentionInterval time.Duration // seberapa sering worker retensi berjalan
+
+	// callback_url
+	CallbackSecret       string        // HMAC SHA-256 header X-Sender-Signature; kosong = tanpa tanda tangan
+	CallbackMaxAttempts  int           // percobaan per event sebelum ditandai failed
+	CallbackTimeout      time.Duration // batas waktu satu request callback
+	CallbackWorkers      int           // pengirim callback paralel
+	CallbackBlockPrivate bool          // tolak callback ke IP loopback/privat/link-local (anti-SSRF)
+
+	// audit log & bounce
+	AuditTTL     time.Duration // catatan audit lebih tua dari ini dihapus (0 = simpan selamanya)
+	BounceSecret string        // token webhook bounce (/webhooks/bounce); kosong = webhook nonaktif
 }
 
 func Load() Config {
@@ -110,6 +121,15 @@ func Load() Config {
 
 		MessageTTL:        time.Duration(envInt("MESSAGE_TTL_DAYS", 7)) * 24 * time.Hour,
 		RetentionInterval: time.Duration(max(1, envInt("RETENTION_INTERVAL_MIN", 60))) * time.Minute,
+
+		CallbackSecret:       env("CALLBACK_SECRET", ""),
+		CallbackMaxAttempts:  max(1, envInt("CALLBACK_MAX_ATTEMPTS", 8)),
+		CallbackTimeout:      time.Duration(max(1, envInt("CALLBACK_TIMEOUT_SEC", 10))) * time.Second,
+		CallbackWorkers:      max(1, envInt("CALLBACK_WORKERS", 2)),
+		CallbackBlockPrivate: env("CALLBACK_BLOCK_PRIVATE", "false") == "true",
+
+		AuditTTL:     time.Duration(max(0, envInt("AUDIT_TTL_DAYS", 90))) * 24 * time.Hour,
+		BounceSecret: env("BOUNCE_WEBHOOK_SECRET", ""),
 	}
 	// pengirim bawaan: akun SMTP (Gmail dkk. menulis ulang From yang bukan milik akun)
 	if c.SMTPFrom == "" {

@@ -90,6 +90,20 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/v1/wa/groups", s.auth(s.listGroups))
 	m.HandleFunc("POST /api/v1/wa/groups/sync", s.auth(s.syncGroups))
 	m.HandleFunc("GET /api/v1/wa/groups/{id}", s.auth(s.getGroup))
+	m.HandleFunc("GET /api/v1/messages/{id}/callbacks", s.auth(s.listCallbacks))
+	m.HandleFunc("POST /api/v1/messages/{id}/callbacks/retry", s.auth(s.retryCallbacks))
+	m.HandleFunc("GET /api/v1/contacts", s.auth(s.listContacts))
+	m.HandleFunc("POST /api/v1/contacts", s.auth(s.createContact))
+	m.HandleFunc("GET /api/v1/contacts/tags", s.auth(s.contactTags))
+	m.HandleFunc("POST /api/v1/contacts/bulk", s.auth(s.bulkContacts))
+	m.HandleFunc("POST /api/v1/contacts/import", s.auth(s.importContacts))
+	m.HandleFunc("GET /api/v1/contacts/export", s.auth(s.exportContacts))
+	m.HandleFunc("GET /api/v1/contacts/{id}", s.auth(s.getContact))
+	m.HandleFunc("PUT /api/v1/contacts/{id}", s.auth(s.updateContact))
+	m.HandleFunc("DELETE /api/v1/contacts/{id}", s.auth(s.deleteContact))
+	m.HandleFunc("GET /api/v1/optouts", s.auth(s.listOptOuts))
+	m.HandleFunc("POST /api/v1/optouts", s.auth(s.addOptOut))
+	m.HandleFunc("DELETE /api/v1/optouts/{channel}/{address}", s.auth(s.removeOptOut))
 	m.HandleFunc("GET /files/{id}", s.signedFile) // URL bertanda tangan untuk WAHA
 
 	// auth UI
@@ -114,9 +128,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/ui/apikeys", s.auth(s.uiOnly(s.createAPIKey)))
 	m.HandleFunc("POST /api/ui/apikeys/{id}/revoke", s.auth(s.uiOnly(s.revokeAPIKey)))
 	m.HandleFunc("POST /api/ui/apikeys/{id}/reveal", s.auth(s.uiOnly(s.revealAPIKey)))
+	m.HandleFunc("GET /api/ui/audit", s.auth(s.uiOnly(s.listAudit)))
 
 	// publik / internal
 	m.HandleFunc("POST /webhooks/waha", s.wahaWebhook)
+	m.HandleFunc("POST /webhooks/bounce", s.bounceWebhook)
 	m.HandleFunc("GET /unsubscribe", s.unsubscribe)
 	m.HandleFunc("POST /unsubscribe", s.unsubscribe)
 
@@ -242,6 +258,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	okU := subtle.ConstantTimeCompare([]byte(in.Username), []byte(s.cfg.AdminUser)) == 1
 	okP := subtle.ConstantTimeCompare([]byte(in.Password), []byte(s.cfg.AdminPass)) == 1
 	if !okU || !okP {
+		user := in.Username
+		if len(user) > 64 {
+			user = user[:64]
+		}
+		_ = s.st.Audit(r.Context(), user, "ui", "login.failed", "", nil, clientIP(r))
 		time.Sleep(500 * time.Millisecond)
 		writeErr(w, 401, "username atau password salah", nil)
 		return
@@ -249,10 +270,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	raw := base64.RawURLEncoding.EncodeToString([]byte(in.Username + "|" + strconv.FormatInt(time.Now().Add(12*time.Hour).Unix(), 10)))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: raw + "." + s.sign(raw), Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), MaxAge: 12 * 3600})
+	_ = s.st.Audit(r.Context(), in.Username, "ui", "login", "", nil, clientIP(r))
 	writeJSON(w, 200, map[string]string{"user": in.Username})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if u, ok := s.sessionUser(r); ok {
+		_ = s.st.Audit(r.Context(), u, "ui", "logout", "", nil, clientIP(r))
+	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -328,7 +353,10 @@ func (s *Server) wahaWebhook(w http.ResponseWriter, r *http.Request) {
 		// "stop" di grup tidak dihitung: p.From = id grup, opt-out akan memblokir seluruh grup
 		if !p.FromMe && !validate.IsGroupJID(p.From) && strings.EqualFold(strings.TrimSpace(p.Body), "stop") {
 			if num, _, ok := strings.Cut(p.From, "@"); ok && num != "" {
-				_ = s.st.AddOptOut(r.Context(), "wa", num)
+				if !s.st.OptedOut(r.Context(), "wa", num) {
+					_ = s.st.AddOptOut(r.Context(), "wa", num, store.OptOutStop)
+					_ = s.st.Audit(r.Context(), "public", "public", "optout.stop", "wa:"+validate.Mask(num), nil, "")
+				}
 				s.log.Info("opt-out WA", "from", validate.Mask(num))
 			}
 		}
@@ -372,9 +400,13 @@ func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Link tidak valid", 400)
 		return
 	}
-	if err := s.st.AddOptOut(r.Context(), ch, addr); err != nil {
+	already := s.st.OptedOut(r.Context(), ch, addr)
+	if err := s.st.AddOptOut(r.Context(), ch, addr, store.OptOutUnsubscribe); err != nil {
 		http.Error(w, "Terjadi kesalahan", 500)
 		return
+	}
+	if !already {
+		_ = s.st.Audit(r.Context(), "public", "public", "optout.unsubscribe", ch+":"+validate.Mask(addr), nil, clientIP(r))
 	}
 	s.log.Info("opt-out", "channel", ch, "address", validate.Mask(addr))
 	if r.Method == http.MethodPost { // RFC 8058 one-click
@@ -469,6 +501,7 @@ func (s *Server) wahaCreateSession(w http.ResponseWriter, r *http.Request, c cal
 	name := strings.TrimSpace(in.Name)
 	if s.wahaSessionOp(w, r, name, func(ctx context.Context) error { return s.waha.CreateSession(ctx, name) }) {
 		s.log.Info("sesi WAHA dibuat", "session", name, "by", c.name)
+		s.audit(r, c, "waha.session_create", name, nil)
 		writeJSON(w, 201, map[string]string{"name": name})
 	}
 }
@@ -477,6 +510,7 @@ func (s *Server) wahaStartSession(w http.ResponseWriter, r *http.Request, c call
 	name := r.PathValue("name")
 	if s.wahaSessionOp(w, r, name, func(ctx context.Context) error { return s.waha.StartSession(ctx, name) }) {
 		s.log.Info("sesi WAHA dijalankan", "session", name, "by", c.name)
+		s.audit(r, c, "waha.session_start", name, nil)
 		writeJSON(w, 200, map[string]string{"name": name})
 	}
 }
@@ -485,6 +519,7 @@ func (s *Server) wahaDeleteSession(w http.ResponseWriter, r *http.Request, c cal
 	name := r.PathValue("name")
 	if s.wahaSessionOp(w, r, name, func(ctx context.Context) error { return s.waha.DeleteSession(ctx, name) }) {
 		s.log.Info("sesi WAHA dihapus", "session", name, "by", c.name)
+		s.audit(r, c, "waha.session_delete", name, nil)
 		_ = s.st.DeleteGroupsOf(r.Context(), name)
 		writeJSON(w, 200, map[string]string{"name": name})
 	}
@@ -543,6 +578,7 @@ func (s *Server) wahaTestSend(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	s.log.Info("tes kirim", "session", session, "to", validate.Mask(phone), "by", c.name, "provider_id", id)
+	s.audit(r, c, "waha.test_send", session, map[string]string{"to": validate.Mask(phone)})
 	writeJSON(w, 200, map[string]string{"provider_message_id": id, "to": phone, "session": session})
 }
 
@@ -628,6 +664,7 @@ func (s *Server) emailTestSend(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	s.log.Info("tes email", "to", validate.Mask(to), "by", c.name, "message_id", id)
+	s.audit(r, c, "email.test_send", "", map[string]string{"to": validate.Mask(to)})
 	writeJSON(w, 200, map[string]string{"message_id": id, "to": to})
 }
 
@@ -669,6 +706,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	s.log.Info("api key dibuat", "name", k.Name, "id", k.ID, "by", c.name)
+	s.audit(r, c, "apikey.create", k.Name, map[string]string{"id": k.ID})
 	writeJSON(w, 201, map[string]any{"key": key, "api_key": k})
 }
 
@@ -682,6 +720,7 @@ func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	s.log.Info("api key dicabut & dihapus", "name", k.Name, "id", k.ID, "by", c.name)
+	s.audit(r, c, "apikey.revoke", k.Name, map[string]string{"id": k.ID})
 	writeJSON(w, 200, k)
 }
 
@@ -700,6 +739,7 @@ func (s *Server) revealAPIKey(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	s.log.Info("api key disalin", "id", r.PathValue("id"), "by", c.name)
+	s.audit(r, c, "apikey.reveal", r.PathValue("id"), nil)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]string{"key": key})
 }
@@ -739,5 +779,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	s.log.Info("pengaturan diubah", "wa_daily_limit", *in.WADailyLimit, "by", c.name)
+	s.audit(r, c, "settings.update", "wa_daily_limit", map[string]int{"wa_daily_limit": *in.WADailyLimit})
 	s.getSettings(w, r, c)
 }

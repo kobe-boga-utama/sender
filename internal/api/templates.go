@@ -158,6 +158,7 @@ func (s *Server) createTemplate(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	s.log.Info("template dibuat", "name", t.Name, "id", t.ID, "by", c.name)
+	s.audit(r, c, "template.create", t.Name, map[string]string{"id": t.ID})
 	writeJSON(w, 201, outTpl(t))
 }
 
@@ -179,6 +180,7 @@ func (s *Server) updateTemplate(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	s.log.Info("template diubah", "name", t.Name, "id", t.ID, "by", c.name)
+	s.audit(r, c, "template.update", t.Name, map[string]string{"id": t.ID})
 	writeJSON(w, 200, outTpl(t))
 }
 
@@ -191,6 +193,7 @@ func (s *Server) deleteTemplate(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	s.log.Info("template dihapus", "id", r.PathValue("id"), "by", c.name)
+	s.audit(r, c, "template.delete", r.PathValue("id"), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

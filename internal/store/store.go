@@ -85,6 +85,7 @@ type Message struct {
 	Format      string                    `json:"format"`
 	Status      string                    `json:"status"`
 	ScheduledAt string                    `json:"scheduled_at,omitempty"`
+	CallbackURL string                    `json:"callback_url,omitempty"` // POST status delivery/broadcast ke URL klien
 	CreatedAt   string                    `json:"created_at"`
 	Counts      map[string]map[string]int `json:"counts,omitempty"` // channel -> status -> n
 	Attachments []File                    `json:"attachments,omitempty"`
@@ -113,6 +114,9 @@ type Delivery struct {
 	CreatedAt         string   `json:"created_at"`
 	PartsSent         int      `json:"parts_sent,omitempty"` // WA berlampiran: bagian yang sudah terkirim
 	Mentions          []string `json:"mentions,omitempty"`   // WA: JID yang di-mention (628…@c.us)
+	ContactID         string   `json:"contact_id,omitempty"` // kontak asal penerima (bila dari buku kontak)
+	Bounce            string   `json:"bounce,omitempty"`     // email: hard | soft
+	BouncedAt         string   `json:"bounced_at,omitempty"`
 
 	// diisi worker sebelum kirim (tidak disimpan)
 	Files    []File            `json:"-"`
@@ -135,14 +139,14 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 	}
 	defer tx.Rollback()
 	ch, _ := json.Marshal(m.Channels)
-	_, err = tx.ExecContext(ctx, `INSERT INTO messages(id,source,created_by,idempotency_key,request_hash,channels,template_id,subject,body,wa_body,format,status,scheduled_at,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Source, m.CreatedBy, nullIf(m.IdemKey), m.RequestHash, string(ch),
-		nullIf(m.TemplateID), m.Subject, m.Body, nullIf(m.WABody), m.Format, m.Status, nullIf(m.ScheduledAt), m.CreatedAt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO messages(id,source,created_by,idempotency_key,request_hash,channels,template_id,subject,body,wa_body,format,status,scheduled_at,created_at,callback_url)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Source, m.CreatedBy, nullIf(m.IdemKey), m.RequestHash, string(ch),
+		nullIf(m.TemplateID), m.Subject, m.Body, nullIf(m.WABody), m.Format, m.Status, nullIf(m.ScheduledAt), m.CreatedAt, nullIf(m.CallbackURL))
 	if err != nil {
 		return err
 	}
-	st, err := tx.PrepareContext(ctx, `INSERT INTO deliveries(id,message_id,name,channel,address,session,subject,format,rendered_body,status,next_attempt_at,last_error,created_at,mentions)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	st, err := tx.PrepareContext(ctx, `INSERT INTO deliveries(id,message_id,name,channel,address,session,subject,format,rendered_body,status,next_attempt_at,last_error,created_at,mentions,contact_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -154,21 +158,21 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 	}
 	for _, d := range ds {
 		if _, err := st.ExecContext(ctx, d.ID, d.MessageID, d.Name, d.Channel, d.Address, d.Session, d.Subject, d.Format,
-			d.RenderedBody, d.Status, nullIf(d.NextAttemptAt), nullIf(d.LastError), d.CreatedAt, mentionsJSON(d.Mentions)); err != nil {
+			d.RenderedBody, d.Status, nullIf(d.NextAttemptAt), nullIf(d.LastError), d.CreatedAt, mentionsJSON(d.Mentions), nullIf(d.ContactID)); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-const msgCols = `id,source,COALESCE(created_by,''),channels,COALESCE(template_id,''),COALESCE(subject,''),COALESCE(body,''),COALESCE(wa_body,''),format,status,COALESCE(scheduled_at,''),created_at,COALESCE(request_hash,''),COALESCE(idempotency_key,'')`
+const msgCols = `id,source,COALESCE(created_by,''),channels,COALESCE(template_id,''),COALESCE(subject,''),COALESCE(body,''),COALESCE(wa_body,''),format,status,COALESCE(scheduled_at,''),created_at,COALESCE(request_hash,''),COALESCE(idempotency_key,''),COALESCE(callback_url,'')`
 
 type scanner interface{ Scan(...any) error }
 
 func scanMsg(r scanner) (*Message, error) {
 	var m Message
 	var ch string
-	if err := r.Scan(&m.ID, &m.Source, &m.CreatedBy, &ch, &m.TemplateID, &m.Subject, &m.Body, &m.WABody, &m.Format, &m.Status, &m.ScheduledAt, &m.CreatedAt, &m.RequestHash, &m.IdemKey); err != nil {
+	if err := r.Scan(&m.ID, &m.Source, &m.CreatedBy, &ch, &m.TemplateID, &m.Subject, &m.Body, &m.WABody, &m.Format, &m.Status, &m.ScheduledAt, &m.CreatedAt, &m.RequestHash, &m.IdemKey, &m.CallbackURL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -319,6 +323,7 @@ func (s *Store) PurgeMessages(ctx context.Context, before time.Time, batch int) 
 		}
 		for _, q := range []string{
 			`DELETE FROM delivery_events WHERE delivery_id IN (SELECT id FROM deliveries WHERE message_id IN ` + in + `)`,
+			`DELETE FROM callbacks WHERE message_id IN ` + in,
 			`DELETE FROM deliveries WHERE message_id IN ` + in,
 			`DELETE FROM messages WHERE id IN ` + in, // message_files ikut terhapus (ON DELETE CASCADE)
 		} {
@@ -384,7 +389,7 @@ func (s *Store) ListDeliveries(ctx context.Context, msgID, status, channel strin
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM deliveries WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,message_id,name,channel,address,session,status,attempt_count,COALESCE(next_attempt_at,''),COALESCE(provider_message_id,''),COALESCE(last_error,''),COALESCE(sent_at,''),COALESCE(delivered_at,''),COALESCE(read_at,''),created_at,mentions
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,message_id,name,channel,address,session,status,attempt_count,COALESCE(next_attempt_at,''),COALESCE(provider_message_id,''),COALESCE(last_error,''),COALESCE(sent_at,''),COALESCE(delivered_at,''),COALESCE(read_at,''),created_at,mentions,COALESCE(contact_id,''),bounce,COALESCE(bounced_at,'')
 		FROM deliveries WHERE `+where+` ORDER BY rowid LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -394,7 +399,7 @@ func (s *Store) ListDeliveries(ctx context.Context, msgID, status, channel strin
 	for rows.Next() {
 		var d Delivery
 		var mentions string
-		if err := rows.Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Status, &d.AttemptCount, &d.NextAttemptAt, &d.ProviderMessageID, &d.LastError, &d.SentAt, &d.DeliveredAt, &d.ReadAt, &d.CreatedAt, &mentions); err != nil {
+		if err := rows.Scan(&d.ID, &d.MessageID, &d.Name, &d.Channel, &d.Address, &d.Session, &d.Status, &d.AttemptCount, &d.NextAttemptAt, &d.ProviderMessageID, &d.LastError, &d.SentAt, &d.DeliveredAt, &d.ReadAt, &d.CreatedAt, &mentions, &d.ContactID, &d.Bounce, &d.BouncedAt); err != nil {
 			return nil, 0, err
 		}
 		if mentions != "" {
@@ -430,7 +435,14 @@ func (s *Store) RefreshMessage(ctx context.Context, id string) error {
 		_, err = s.DB.ExecContext(ctx, `UPDATE messages SET status='processing' WHERE id=? AND status IN ('completed','partial','cancelled')`, id)
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE messages SET status=? WHERE id=?`, st, id)
+	var cb string
+	err = s.DB.QueryRowContext(ctx, `UPDATE messages SET status=? WHERE id=? AND status<>? RETURNING COALESCE(callback_url,'')`, st, id, st).Scan(&cb)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // status tidak berubah
+	}
+	if err == nil && cb != "" && st != "processing" {
+		err = s.enqueueMessageCallback(ctx, id, cb, st)
+	}
 	return err
 }
 
@@ -536,10 +548,13 @@ func mentionsJSON(m []string) string {
 }
 
 func (s *Store) MarkSent(ctx context.Context, d *Delivery, providerID string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='sent', provider_message_id=?, sent_at=?, last_error=NULL, locked_until=NULL WHERE id=? AND status='sending'`,
+	r, err := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='sent', provider_message_id=?, sent_at=?, last_error=NULL, locked_until=NULL WHERE id=? AND status='sending'`,
 		providerID, Now(), d.ID)
 	if err != nil {
 		return err
+	}
+	if n, _ := r.RowsAffected(); n > 0 {
+		s.enqueueDeliveryCallback(ctx, s.DB, d.ID, "delivery.sent")
 	}
 	return s.RefreshMessage(ctx, d.MessageID)
 }
@@ -551,9 +566,12 @@ func (s *Store) MarkRetry(ctx context.Context, d *Delivery, errMsg string, next 
 }
 
 func (s *Store) MarkFailed(ctx context.Context, d *Delivery, errMsg string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', last_error=?, locked_until=NULL WHERE id=? AND status='sending'`, errMsg, d.ID)
+	r, err := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', last_error=?, locked_until=NULL WHERE id=? AND status='sending'`, errMsg, d.ID)
 	if err != nil {
 		return err
+	}
+	if n, _ := r.RowsAffected(); n > 0 {
+		s.enqueueDeliveryCallback(ctx, s.DB, d.ID, "delivery.failed")
 	}
 	return s.RefreshMessage(ctx, d.MessageID)
 }
@@ -563,6 +581,7 @@ func (s *Store) MarkSkipped(ctx context.Context, d *Delivery, reason string) err
 	if err != nil {
 		return err
 	}
+	s.enqueueDeliveryCallback(ctx, s.DB, d.ID, "delivery.skipped")
 	return s.RefreshMessage(ctx, d.MessageID)
 }
 
@@ -634,11 +653,14 @@ func (s *Store) Ack(ctx context.Context, providerID, status, raw string) (bool, 
 	}
 	_, _ = tx.ExecContext(ctx, `INSERT INTO delivery_events(id,delivery_id,kind,payload,created_at) VALUES(?,?,?,?,?)`, NewID(), id, "ack:"+status, raw, Now())
 	now := Now()
+	changed := false
 	switch {
 	case status == "failed" && (cur == "sending" || cur == "sent"):
 		_, err = tx.ExecContext(ctx, `UPDATE deliveries SET status='failed', last_error='ack error dari provider' WHERE id=?`, id)
+		changed = true
 	case status == "sent" || status == "delivered" || status == "read":
 		if rank[status] > rank[cur] {
+			changed = true
 			col := map[string]string{"sent": "sent_at", "delivered": "delivered_at", "read": "read_at"}[status]
 			_, err = tx.ExecContext(ctx, `UPDATE deliveries SET status=?, `+col+`=COALESCE(`+col+`,?) WHERE id=?`, status, now, id)
 			// ack read yang melompati delivered tetap mengisi delivered_at
@@ -649,6 +671,9 @@ func (s *Store) Ack(ctx context.Context, providerID, status, raw string) (bool, 
 	}
 	if err != nil {
 		return false, err
+	}
+	if changed {
+		s.enqueueDeliveryCallback(ctx, tx, id, "delivery."+status)
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
@@ -662,14 +687,43 @@ func (s *Store) AddEvent(ctx context.Context, deliveryID, kind, payload string) 
 
 // ---------- opt-out ----------
 
-func (s *Store) AddOptOut(ctx context.Context, channel, address string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO optouts(channel,address,created_at) VALUES(?,?,?)`, channel, address, Now())
+// Alasan opt-out (kolom optouts.reason).
+const (
+	OptOutUnsubscribe = "unsubscribe" // link berhenti berlangganan
+	OptOutStop        = "stop"        // balasan "stop" di WhatsApp
+	OptOutBounce      = "bounce"      // hard bounce email
+	OptOutManual      = "manual"      // ditambahkan operator/API
+)
+
+// AddOptOut mencatat alamat yang tidak boleh dikirimi lagi dan melewati antrean yang belum terkirim ke alamat itu.
+func (s *Store) AddOptOut(ctx context.Context, channel, address, reason string) error {
+	if reason == "" {
+		reason = OptOutUnsubscribe
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO optouts(channel,address,created_at,reason) VALUES(?,?,?,?)`, channel, address, Now(), reason)
 	if err != nil {
 		return err
 	}
 	// batalkan antrean yang belum terkirim ke alamat ini
-	_, err = s.DB.ExecContext(ctx, `UPDATE deliveries SET status='skipped', last_error='opted_out' WHERE channel=? AND address=? AND status='queued'`, channel, address)
-	return err
+	rows, err := s.DB.QueryContext(ctx, `UPDATE deliveries SET status='skipped', last_error='opted_out' WHERE channel=? AND address=? AND status='queued' RETURNING id, message_id`, channel, address)
+	if err != nil {
+		return err
+	}
+	var ids, mids []string
+	for rows.Next() {
+		var id, mid string
+		if rows.Scan(&id, &mid) == nil {
+			ids, mids = append(ids, id), append(mids, mid)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		s.enqueueDeliveryCallback(ctx, s.DB, id, "delivery.skipped")
+		_ = s.RefreshMessage(ctx, mids[i])
+	}
+	return nil
 }
 
 func (s *Store) OptedOut(ctx context.Context, channel, address string) bool {
@@ -974,6 +1028,7 @@ func (s *Store) Purge(ctx context.Context) error {
 		arg string
 	}{
 		{`DELETE FROM delivery_events WHERE created_at<?`, d90},
+		{`DELETE FROM callbacks WHERE created_at<? AND status<>'pending'`, d90},
 		{`DELETE FROM deliveries WHERE created_at<? AND status NOT IN ('queued','sending')`, d90},
 		{`DELETE FROM messages WHERE created_at<? AND id NOT IN (SELECT message_id FROM deliveries)`, y1},
 	} {

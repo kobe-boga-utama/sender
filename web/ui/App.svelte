@@ -13,6 +13,8 @@
   import Detail from './Detail.svelte'
   import Groups from './Groups.svelte'
   import Dialog from './Dialog.svelte'
+  import Contacts from './Contacts.svelte'
+  import Audit from './Audit.svelte'
 
   let user = $state(null)
   let ready = $state(false)
@@ -22,7 +24,9 @@
     const [h, qs = ''] = (location.hash.replace(/^#/, '') || '/').split('?')
     const [, a, b] = h.split('/')
     const p = new URLSearchParams(qs)
-    if (a === 'new') return { page: 'new', tpl: p.get('tpl') ?? '', group: p.get('group') ?? '', session: p.get('session') ?? '', mention: p.get('mention') ?? '' }
+    if (a === 'new') return { page: 'new', tpl: p.get('tpl') ?? '', group: p.get('group') ?? '', session: p.get('session') ?? '', mention: p.get('mention') ?? '', ctag: p.get('ctag') ?? '', cmatch: p.get('cmatch') ?? '', cids: p.get('cids') ?? '' }
+    if (a === 'contacts') return { page: 'contacts', tab: b === 'optouts' ? 'optouts' : 'contacts' }
+    if (a === 'audit') return { page: 'audit' }
     if (a === 'groups') return { page: 'groups', session: p.get('session') ?? '' }
     if (a === 'templates') return b ? { page: 'template', id: b, starter: new URLSearchParams(qs).get('starter') ?? '' } : { page: 'templates' }
     if (a === 'm' && b) return { page: 'detail', id: b }
@@ -70,8 +74,10 @@
         <a href="#/" class={nav(route.page === 'home')}>Layanan</a>
         <a href="#/history" class={nav(route.page === 'list' || route.page === 'detail')}>Riwayat</a>
         <a href="#/templates" class={nav(route.page === 'templates' || route.page === 'template')}>Template</a>
+        <a href="#/contacts" class={nav(route.page === 'contacts')}>Kontak</a>
         <a href="#/groups" class={nav(route.page === 'groups')}>Grup WA</a>
         <a href="#/keys" class={nav(route.page === 'keys')}>API Key</a>
+        <a href="#/audit" class={nav(route.page === 'audit')}>Audit</a>
         <a href="/docs/" target="_blank" rel="noopener" class={nav(false)}>API Docs</a>
       </nav>
       <div class="ml-auto flex items-center gap-2">
@@ -87,7 +93,7 @@
 
   <main class="mx-auto max-w-7xl px-4 py-4">
     {#if route.page === 'new'}
-      {#key [route.tpl, route.group, route.session, route.mention].join('|')}<Compose tpl={route.tpl} group={route.group} session={route.session} mention={route.mention} />{/key}
+      {#key [route.tpl, route.group, route.session, route.mention, route.ctag, route.cmatch, route.cids].join('|')}<Compose tpl={route.tpl} group={route.group} session={route.session} mention={route.mention} ctag={route.ctag} cmatch={route.cmatch} cids={route.cids} />{/key}
     {:else if route.page === 'groups'}
       <Groups session={route.session} />
     {:else if route.page === 'templates'}
@@ -96,6 +102,10 @@
       {#key route.id + route.starter}<TemplateEditor id={route.id} starter={route.starter} />{/key}
     {:else if route.page === 'detail'}
       {#key route.id}<Detail id={route.id} />{/key}
+    {:else if route.page === 'contacts'}
+      {#key route.tab}<Contacts tab={route.tab} />{/key}
+    {:else if route.page === 'audit'}
+      <Audit />
     {:else if route.page === 'keys'}
       <ApiKeys />
     {:else if route.page === 'list'}

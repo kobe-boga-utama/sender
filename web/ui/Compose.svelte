@@ -8,7 +8,8 @@
   import MessagePreview from './MessagePreview.svelte'
   import Attachments from './Attachments.svelte'
 
-  let { tpl = '', group = '', session = '', mention = '' } = $props() // #/new?tpl=<id|nama>&group=<id grup>&session=<sesi WA>&mention=<nomor;nomor|all>
+  // #/new?tpl=<id|nama>&group=<id grup>&session=<sesi WA>&mention=<nomor;nomor|all>&ctag=<tag,tag>&cmatch=any|all&cids=<id,id>
+  let { tpl = '', group = '', session = '', mention = '', ctag = '', cmatch = '', cids = '' } = $props()
 
   // ---- kanal & isi
   let wa = $state(true)
@@ -52,7 +53,49 @@
       templates = (await api('/api/v1/templates')).items ?? []
     } catch {}
     if (tpl) useTemplate(tpl)
+    try {
+      contactTags = (await api('/api/v1/contacts/tags')).items ?? []
+    } catch {}
   })
+
+  // ---- penerima dari buku kontak (tag dan/atau id terpilih dari halaman Kontak)
+  let contactTags = $state([])
+  let cTags = $state(ctag ? ctag.split(',').filter(Boolean) : [])
+  let cMatch = $state(cmatch === 'all' ? 'all' : 'any')
+  let cIds = $state(cids ? cids.split(',').filter(Boolean) : [])
+  let cTotal = $state(0)
+  let cFirst = $state(null) // kontak pertama, untuk pratinjau bila belum ada penerima manual
+  const useContacts = $derived(cTags.length > 0 || cIds.length > 0)
+  $effect(() => {
+    const tagsNow = cTags.join(',')
+    const m = cMatch
+    const ids = cIds
+    if (!tagsNow && !ids.length) {
+      cTotal = 0
+      cFirst = null
+      return
+    }
+    // jumlah = gabungan kontak bertag + kontak terpilih (server menghapus duplikat saat kirim)
+    const t = setTimeout(async () => {
+      try {
+        let n = 0
+        let first = null
+        if (tagsNow) {
+          const r = await api(`/api/v1/contacts?${new URLSearchParams({ tag: tagsNow, match: m, limit: 1 })}`)
+          n += r.total
+          first = r.items?.[0] ?? null
+        }
+        if (ids.length) {
+          n += ids.length
+          if (!first) first = await api(`/api/v1/contacts/${ids[0]}`).catch(() => null)
+        }
+        cTotal = n
+        cFirst = first
+      } catch {}
+    }, 200)
+    return () => clearTimeout(t)
+  })
+  const toggleCTag = (t) => (cTags = cTags.includes(t) ? cTags.filter((x) => x !== t) : [...cTags, t])
 
   function useTemplate(id) {
     tplNote = ''
@@ -169,7 +212,7 @@
   $effect(() => {
     if (pick >= parsed.length) pick = 0
   })
-  const current = $derived(parsed[pick])
+  const current = $derived(parsed[pick] ?? (cFirst ? { name: cFirst.name, phone: cFirst.phone, group: false, email: cFirst.email, vars: cFirst.vars ?? {}, mentions: [] } : undefined))
 
   let preview = $state(null)
   let previewing = $state(false)
@@ -197,7 +240,7 @@
   const rowErr = $derived(details.filter((d) => d.index >= 0))
 
   const deliveries = $derived(stats.wa + stats.email)
-  const canSend = $derived((wa || email) && parsed.length > 0 && (!scheduled || schedule) && !attBlock)
+  const canSend = $derived((wa || email) && (parsed.length > 0 || (useContacts && cTotal > 0)) && (!scheduled || schedule) && !attBlock)
 
   async function submit(e) {
     e.preventDefault()
@@ -206,7 +249,8 @@
     const when = scheduled && schedule ? new Date(schedule) : null
     const what = when ? `dijadwalkan ${when.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}` : 'dikirim sekarang'
     const att = readyFiles.length ? ` dengan ${readyFiles.length} lampiran` : ''
-    if (!(await confirmDialog({ title: 'Kirim broadcast?', message: `${deliveries} pesan${att} ke ${parsed.length} penerima akan ${what}.`, confirmText: when ? 'Jadwalkan' : 'Kirim sekarang' }))) return
+    const who = useContacts ? `${parsed.length ? `${parsed.length} penerima + ` : ''}±${cTotal} kontak` : `${deliveries} pesan${att} ke ${parsed.length} penerima`
+    if (!(await confirmDialog({ title: 'Kirim broadcast?', message: `${who}${useContacts ? att : ''} akan ${what}.`, confirmText: when ? 'Jadwalkan' : 'Kirim sekarang' }))) return
     busy = true
     try {
       const r = await api('/api/v1/messages', {
@@ -217,6 +261,7 @@
           subject: email ? subject : '', body, format, wa_body: wa && waCustom ? waBody : '',
           scheduled_at: when ? when.toISOString() : null,
           attachments: readyFiles.map((a) => a.id),
+          contacts: useContacts ? { tags: cTags, match: cMatch, ids: cIds } : undefined,
         },
       })
       location.hash = `#/m/${r.message_id}`
@@ -318,6 +363,34 @@
           <button type="button" onclick={() => (recipientsText = SAMPLE)} class="cursor-pointer text-xs font-medium text-brand hover:underline">Isi contoh</button>
         {/if}
       </div>
+      {#if contactTags.length || cIds.length}
+        <div class="mb-4 rounded-lg border border-line p-3">
+          <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            <span class="inline-flex items-center gap-1 font-medium text-ink-2"><Icon name="users" size={13} />Dari kontak</span>
+            {#if useContacts}<span class="rounded-md bg-brand-soft px-2 py-0.5 font-medium text-brand tabular-nums">±{cTotal} kontak</span>{/if}
+            <a href="#/contacts" class="link ml-auto">Kelola kontak</a>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#each contactTags as t (t.tag)}
+              {@const on = cTags.includes(t.tag)}
+              <button type="button" onclick={() => toggleCTag(t.tag)}
+                class="cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset transition {on ? 'bg-brand text-brand-ink ring-brand' : 'bg-surface text-ink-2 ring-line hover:bg-surface-2'}">
+                {t.tag} <span class="tabular-nums opacity-70">{t.count}</span>
+              </button>
+            {/each}
+            {#if cTags.length > 1}
+              <select class="input ml-1 w-auto py-0.5 text-xs" bind:value={cMatch} aria-label="Mode tag">
+                <option value="any">salah satu tag</option><option value="all">semua tag</option>
+              </select>
+            {/if}
+          </div>
+          {#if cIds.length}
+            <p class="mt-2 flex items-center gap-2 text-xs text-ink-2">{cIds.length} kontak dipilih dari halaman Kontak
+              <button type="button" class="cursor-pointer text-ink-3 hover:text-ink" onclick={() => (cIds = [])}>hapus</button></p>
+          {/if}
+          <p class="hint mt-2">Nama, nomor, email, dan variabel diambil dari kontak; kontak yang opt-out dilewati. Bisa digabung dengan daftar di bawah.</p>
+        </div>
+      {/if}
       <div class="overflow-hidden rounded-lg border border-line focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
         <div class="flex items-center gap-3 border-b border-line bg-surface-2/50 px-3 py-1.5 font-mono text-[11px] text-ink-3">
           <span>nama</span><span>·</span><span>nomor / id grup</span><span>·</span><span>email</span><span>·</span><span>var=nilai …</span><span>·</span><span>mention=…</span>
@@ -408,7 +481,7 @@
       <h2 class="mb-3 text-xs font-medium tracking-wide text-ink-3 uppercase">Ringkasan</h2>
       <dl class="space-y-2 text-sm">
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Kanal</dt><dd class="font-medium">{[wa && 'WhatsApp', email && 'Email'].filter(Boolean).join(' + ') || '—'}</dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-2">Penerima</dt><dd class="font-medium tabular-nums">{parsed.length}</dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-2">Penerima</dt><dd class="font-medium tabular-nums">{parsed.length}{#if useContacts}<span class="ml-1 font-normal text-ink-3">+ ±{cTotal} kontak</span>{/if}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Pesan terkirim</dt><dd class="font-medium tabular-nums">{deliveries}{#if wa && email}<span class="ml-1 font-normal text-ink-3">({stats.wa} WA · {stats.email} email)</span>{/if}</dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-2">Waktu</dt><dd class="font-medium">{scheduled ? (schedule ? new Date(schedule).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : 'belum dipilih') : 'Sekarang'}</dd></div>
         {#if readyFiles.length}<div class="flex justify-between gap-3"><dt class="text-ink-2">Lampiran</dt><dd class="font-medium tabular-nums">{readyFiles.length} file · {fmtSize(readyFiles.reduce((n, a) => n + a.size, 0))}</dd></div>{/if}
@@ -430,7 +503,7 @@
       <button disabled={busy || !canSend} class="btn btn-primary mt-4 w-full py-2.5 text-[15px]">
         <Icon name={scheduled ? 'clock' : 'send'} size={16} />{busy ? 'Memproses…' : scheduled ? 'Jadwalkan broadcast' : 'Kirim broadcast'}
       </button>
-      {#if !parsed.length}<p class="mt-2 text-center text-xs text-ink-3">Tambahkan minimal satu penerima.</p>
+      {#if !parsed.length && !useContacts}<p class="mt-2 text-center text-xs text-ink-3">Tambahkan minimal satu penerima.</p>
       {:else if attBlock}<p class="mt-2 text-center text-xs text-amber-700 dark:text-amber-300">{attBlock}.</p>{/if}
     </section>
   </aside>

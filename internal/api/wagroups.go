@@ -104,6 +104,7 @@ func (s *Server) syncGroups(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	s.log.Info("sync grup manual", "session", sess, "groups", n, "by", c.name)
+	s.audit(r, c, "wa.groups_sync", sess, map[string]int{"groups": n})
 	writeJSON(w, 200, map[string]any{"session": sess, "count": n, "sync": sync})
 }
 

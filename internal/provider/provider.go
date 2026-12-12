@@ -31,6 +31,7 @@ import (
 // SendError membedakan error permanen (tidak di-retry) dan sementara.
 type SendError struct {
 	Permanent bool
+	Bounce    bool // email: alamat penerima ditolak permanen (hard bounce) → alamat di-opt-out
 	Err       error
 }
 
@@ -392,7 +393,7 @@ func (s *SMTP) Send(ctx context.Context, d *store.Delivery) (string, error) {
 		return "", smtpErr(err)
 	}
 	if err := c.Rcpt(d.Address); err != nil {
-		return "", smtpErr(err)
+		return "", rcptErr(err)
 	}
 	wc, err := c.Data()
 	if err != nil {
@@ -520,6 +521,22 @@ func smtpErr(err error) error {
 		}
 	}
 	return &SendError{Permanent: perm, Err: err}
+}
+
+// rcptErr: penolakan RCPT TO. Balasan permanen yang menyatakan alamat tidak ada/tidak valid
+// (550/551/553, atau kode status 5.1.x) adalah hard bounce.
+func rcptErr(err error) error {
+	e := smtpErr(err)
+	var se *SendError
+	var te *textproto.Error
+	if errors.As(e, &se) && se.Permanent && errors.As(err, &te) {
+		m := strings.ToLower(te.Msg)
+		se.Bounce = te.Code == 550 || te.Code == 551 || te.Code == 553 || strings.Contains(m, "5.1.")
+		if strings.Contains(m, "5.7.") && !strings.Contains(m, "5.1.") { // kebijakan/spam/relay: bukan alamat yang salah
+			se.Bounce = false
+		}
+	}
+	return e
 }
 
 // writeMessage: header + isi (text/html alternatif) + lampiran.
