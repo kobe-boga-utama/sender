@@ -1,4 +1,4 @@
-.PHONY: ui build run dev dev-down dev-logs test reset docker-build docker-up docker-down docker-logs docker-reset \
+.PHONY: ui build run dev dev-down dev-logs dev-tunnel-url test reset docker-build docker-up docker-down docker-logs docker-reset \
         seed seed-clear docker-seed docker-seed-clear apikey apikey-list apikey-revoke docker-apikey docker-apikey-list docker-apikey-revoke
 ui:    ; cd web && npm install && npm run build
 build: ui ; go build -o bin/sender ./cmd/sender
@@ -9,8 +9,10 @@ run:   build ; ./bin/sender
 #   Ctrl+C hanya berhenti mengikuti log; kontainer tetap jalan. Hentikan dengan `make dev-down`.
 DEV_COMPOSE = docker compose -f docker-compose.dev.yml
 dev:      ; $(DEV_COMPOSE) up -d --build && $(DEV_COMPOSE) logs -f --tail=30 producer worker ui
-dev-down: ; $(DEV_COMPOSE) down
+# dev-down: semua profil (tunnel, quick-tunnel), supaya kontainer dari profil yang sudah dimatikan tetap ikut dihapus
+dev-down: ; $(DEV_COMPOSE) --profile '*' down --remove-orphans
 dev-logs: ; $(DEV_COMPOSE) logs -f --tail=100
+dev-tunnel-url: ; @docker logs sender-dev-cloudflared-quick 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
 test:  ; go test ./cmd/... ./internal/... ./web   # bukan ./...: web/node_modules berisi paket Go
 
 # docker compose (butuh .env)

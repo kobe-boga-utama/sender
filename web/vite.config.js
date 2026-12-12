@@ -17,6 +17,12 @@ export default defineConfig({
   build: { outDir: 'dist', emptyOutDir: true },
   // make dev-ui: semua rute milik server Go diteruskan ke :8080 (ubah lewat SENDER_API bila port lain)
   server: {
+    // dev lewat Cloudflare Tunnel: host dari PUBLIC_URL (DEV_PUBLIC_URL di docker-compose.dev.yml)
+    // dan Quick Tunnel (*.trycloudflare.com, URL acak)
+    allowedHosts: [
+      '.trycloudflare.com',
+      ...(process.env.PUBLIC_URL ? [new URL(process.env.PUBLIC_URL).hostname] : []),
+    ],
     proxy: Object.fromEntries(
       ['/api', '/openapi.json', '/docs', '/files', '/webhooks', '/unsubscribe', '/healthz']
         .map((p) => [p, process.env.SENDER_API ?? 'http://localhost:8080']),

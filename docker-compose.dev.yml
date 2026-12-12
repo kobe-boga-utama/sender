@@ -4,6 +4,9 @@
 # Project, nama kontainer, volume, port, dan sesi WAHA sendiri, jadi dev dan prod bisa jalan bersamaan:
 #   UI (Vite HMR)  http://localhost:5173      API langsung  http://localhost:8081
 #   database       volume sender-dev_data     sesi WhatsApp ./sessions-dev (scan QR sekali untuk dev)
+# Cloudflare Tunnel (opsional), di .env:
+#   COMPOSE_PROFILES=tunnel  CLOUDFLARE_TUNNEL_TOKEN=...  DEV_PUBLIC_URL=https://sender-dev.domainanda.com
+#   Public Hostname di dashboard Cloudflare: Service HTTP → ui:5173 (dev), sender-nginx:80 (produksi)
 # producer/worker: source di-mount ke /src, air membangun ulang saat *.go berubah (.air.toml).
 name: sender-dev
 
@@ -35,7 +38,7 @@ services:
       TZ: Asia/Jakarta
       WAHA_URL: http://waha:3000
       SENDER_ADDR: :8080
-      PUBLIC_URL: http://localhost:${UI_DEV_PORT:-5173}
+      PUBLIC_URL: ${DEV_PUBLIC_URL:-http://localhost:${UI_DEV_PORT:-5173}}
     ports: ["127.0.0.1:${API_DEV_PORT:-8081}:8080"]
 
   worker:
@@ -45,7 +48,7 @@ services:
     environment:
       TZ: Asia/Jakarta
       WAHA_URL: http://waha:3000
-      PUBLIC_URL: http://localhost:${UI_DEV_PORT:-5173}
+      PUBLIC_URL: ${DEV_PUBLIC_URL:-http://localhost:${UI_DEV_PORT:-5173}}
       FILE_BASE_URL: http://producer:8080
 
   ui:
@@ -55,12 +58,37 @@ services:
     command: ["sh", "-c", "npm install --no-audit --no-fund && exec npm run dev -- --host 0.0.0.0"]
     environment:
       SENDER_API: http://producer:8080
+      PUBLIC_URL: ${DEV_PUBLIC_URL:-http://localhost:${UI_DEV_PORT:-5173}} # host-nya diizinkan Vite (allowedHosts)
     ports: ["127.0.0.1:${UI_DEV_PORT:-5173}:5173"]
     volumes:
       - ./web:/src/web
       - web-node-modules:/src/web/node_modules
     depends_on: [producer]
     init: true
+    restart: unless-stopped
+    logging: *logging
+
+  cloudflared:
+    container_name: sender-dev-cloudflared
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [ui]
+    # main-network: agar tunnel yang sama juga menjangkau stack produksi (sender-nginx:80)
+    networks: [default, main-network]
+    restart: unless-stopped
+    logging: *logging
+
+  # Quick Tunnel: tanpa domain & token, URL acak *.trycloudflare.com (berganti tiap restart).
+  # Aktif dengan COMPOSE_PROFILES=quick-tunnel; lihat URL-nya: make dev-tunnel-url
+  cloudflared-quick:
+    container_name: sender-dev-cloudflared-quick
+    image: cloudflare/cloudflared:latest
+    profiles: [quick-tunnel]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://ui:5173"]
+    depends_on: [ui]
     restart: unless-stopped
     logging: *logging
 
@@ -86,6 +114,8 @@ services:
 networks:
   lerd:
     external: true # Mailpit (SMTP_HOST=lerd-mailpit)
+  main-network:
+    external: true # network stack produksi (docker network create main-network)
 
 volumes:
   data:
