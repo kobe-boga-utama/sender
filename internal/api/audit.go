@@ -5,36 +5,108 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"sender/internal/store"
 )
 
 // audit mencatat aksi pemanggil ke audit log. Gagal mencatat hanya ditulis ke log.
 func (s *Server) audit(r *http.Request, c caller, action, target string, detail any) {
-	if err := s.st.Audit(r.Context(), c.name, c.source, action, target, detail, clientIP(r)); err != nil {
+	if err := s.st.Audit(r.Context(), c.name, c.source, action, target, detail, s.clientIP(r)); err != nil {
 		s.log.Error("audit log", "action", action, "err", err)
 	}
 }
 
-// clientIP: alamat peer; X-Real-IP / X-Forwarded-For hanya dipercaya bila peer-nya proxy lokal/privat
-// (nginx di docker), supaya klien langsung tidak bisa memalsukan IP di audit log.
-func clientIP(r *http.Request) string {
+// clientIP: alamat peer. X-Real-IP / X-Forwarded-For hanya dipercaya bila peer-nya ada di TRUSTED_PROXIES,
+// supaya klien langsung (termasuk lewat gateway docker / LAN) tidak bisa memalsukan IP di audit log.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
-		if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); v != "" && net.ParseIP(v) != nil {
-			return v
-		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			first := strings.TrimSpace(strings.Split(v, ",")[0])
-			if net.ParseIP(first) != nil {
-				return first
+	if s.proxies == nil || !s.proxies.trusted(net.ParseIP(host)) {
+		return host
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); v != "" && net.ParseIP(v) != nil {
+		return v
+	}
+	// X-Forwarded-For: dari kanan, lewati hop yang juga proxy tepercaya; entri paling kiri bisa dipalsukan klien.
+	if v := r.Header.Get("X-Forwarded-For"); v != "" {
+		parts := strings.Split(v, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+			if ip == nil {
+				break
+			}
+			if !s.proxies.trusted(ip) || i == 0 {
+				return ip.String()
 			}
 		}
 	}
 	return host
+}
+
+// proxySet: daftar proxy tepercaya (IP/CIDR tetap, hostname di-resolve ulang paling lama tiap 30 dtk
+// karena IP container bisa berubah saat dibuat ulang).
+type proxySet struct {
+	nets  []*net.IPNet
+	hosts []string
+
+	mu       sync.Mutex
+	resolved []net.IP
+	at       time.Time
+}
+
+func newProxySet(entries []string) *proxySet {
+	if len(entries) == 0 {
+		return nil
+	}
+	p := &proxySet{}
+	for _, e := range entries {
+		if _, n, err := net.ParseCIDR(e); err == nil {
+			p.nets = append(p.nets, n)
+		} else if ip := net.ParseIP(e); ip != nil {
+			bits := 128
+			if ip.To4() != nil {
+				ip, bits = ip.To4(), 32
+			}
+			p.nets = append(p.nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+		} else {
+			p.hosts = append(p.hosts, e)
+		}
+	}
+	return p
+}
+
+func (p *proxySet) trusted(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range p.nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	if len(p.hosts) == 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Since(p.at) > 30*time.Second {
+		var ips []net.IP
+		for _, h := range p.hosts {
+			addrs, _ := net.LookupIP(h)
+			ips = append(ips, addrs...)
+		}
+		p.resolved, p.at = ips, time.Now()
+	}
+	for _, a := range p.resolved {
+		if a.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // listAudit: GET /api/ui/audit?action=&actor=&source=&q=&from=&to=&limit=&offset= (khusus operator UI).

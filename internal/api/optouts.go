@@ -84,7 +84,9 @@ func (s *Server) removeOptOut(w http.ResponseWriter, r *http.Request, c caller) 
 
 // bounceWebhook: POST /webhooks/bounce — laporan bounce email asinkron.
 //
-// Auth: header X-Webhook-Token (atau ?token=) = BOUNCE_WEBHOOK_SECRET; kosong = webhook nonaktif (404).
+// Auth: header X-Webhook-Token, "Authorization: Bearer <token>", atau Basic auth (password = token) =
+// BOUNCE_WEBHOOK_SECRET; kosong = webhook nonaktif (404). Token di query string (?token=) sengaja tidak
+// diterima karena ikut tercatat di access log proxy.
 // Body:
 //   - JSON: {"email","type":"hard|soft","reason","message_id"}, array-nya, atau {"bounces":[…]}
 //   - email bounce mentah (DSN, multipart/report) — mis. diteruskan dari mailbox Return-Path lewat pipe.
@@ -95,7 +97,11 @@ func (s *Server) bounceWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := r.Header.Get("X-Webhook-Token")
 	if tok == "" {
-		tok = r.URL.Query().Get("token")
+		if _, p, ok := r.BasicAuth(); ok {
+			tok = p
+		} else if a := r.Header.Get("Authorization"); len(a) > 7 && strings.EqualFold(a[:7], "bearer ") {
+			tok = strings.TrimSpace(a[7:])
+		}
 	}
 	if subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.BounceSecret)) != 1 {
 		writeErr(w, 401, "token webhook salah", nil)
@@ -131,7 +137,7 @@ func (s *Server) bounceWebhook(w http.ResponseWriter, r *http.Request) {
 		out = append(out, res)
 		if res.Suppressed {
 			_ = s.st.Audit(r.Context(), "system", "system", "optout.bounce", validate.Mask(res.Address),
-				map[string]string{"delivery_id": res.DeliveryID, "reason": b.Reason}, clientIP(r))
+				map[string]string{"delivery_id": res.DeliveryID, "reason": b.Reason}, s.clientIP(r))
 		}
 		s.log.Info("bounce", "kind", res.Kind, "to", validate.Mask(res.Address), "delivery", res.DeliveryID)
 	}

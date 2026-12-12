@@ -92,7 +92,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 		writeErr(w, 413, "penerima (termasuk dari kontak) melebihi batas per request", map[string]int{"max": s.cfg.MaxRecipient, "total": len(req.Recipients)})
 		return
 	}
-	callbackURL, e := checkCallbackURL(req.CallbackURL)
+	callbackURL, e := checkCallbackURL(req.CallbackURL, s.cfg.CallbackBlockPrivate)
 	if e != "" {
 		bad(-1, "callback_url", e)
 	}

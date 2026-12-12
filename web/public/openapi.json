@@ -47,7 +47,7 @@
     },
     {
       "name": "Callbacks",
-      "description": "Notifikasi status ke `callback_url` milik klien.\n\nIsi `callback_url` saat `POST /api/v1/messages`; worker lalu mengirim `POST` JSON untuk setiap perubahan status delivery (`delivery.sent`, `delivery.delivered`, `delivery.read`, `delivery.failed`, `delivery.skipped`, `delivery.bounced`) dan status akhir broadcast (`message.completed`, `message.partial`, `message.cancelled`).\n\nHeader: `X-Sender-Event`, `X-Sender-Callback-Id` (unik per event, untuk dedupe), `X-Sender-Timestamp` (unix detik), dan bila `CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + \".\" + body)>`.\n\nBalasan 2xx = sukses. Selain itu dicoba ulang dengan backoff (10 dtk, 20 dtk, … maks 1 jam) hingga `CALLBACK_MAX_ATTEMPTS` (default 8); `410 Gone` langsung menghentikan. Redirect tidak diikuti. Urutan event tidak dijamin: pakai `timestamp` dan `status`."
+      "description": "Notifikasi status ke `callback_url` milik klien.\n\nIsi `callback_url` saat `POST /api/v1/messages`; worker lalu mengirim `POST` JSON untuk setiap perubahan status delivery (`delivery.sent`, `delivery.delivered`, `delivery.read`, `delivery.failed`, `delivery.skipped`, `delivery.bounced`) dan status akhir broadcast (`message.completed`, `message.partial`, `message.cancelled`).\n\nHeader: `X-Sender-Event`, `X-Sender-Callback-Id` (unik per event, untuk dedupe), `X-Sender-Timestamp` (unix detik), dan bila `CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + \".\" + body)>`.\n\nBalasan 2xx = sukses. Selain itu dicoba ulang dengan backoff (10 dtk, 20 dtk, … maks 1 jam) hingga `CALLBACK_MAX_ATTEMPTS` (default 8); `410 Gone` langsung menghentikan. Redirect tidak diikuti. Event satu broadcast dikirim berurutan sesuai waktu dibuat; event yang dikirim ulang manual setelah gagal bisa datang terlambat, jadi tetap bandingkan `timestamp`. Callback ke alamat loopback/privat ditolak (`CALLBACK_BLOCK_PRIVATE`, default `true`)."
     },
     {
       "name": "Contacts",
@@ -2598,19 +2598,12 @@
         ],
         "operationId": "bounceWebhook",
         "summary": "Laporan bounce email",
-        "description": "Aktif bila `BOUNCE_WEBHOOK_SECRET` diisi (selain itu 404); token dikirim di header `X-Webhook-Token` atau `?token=`. Di docker, `/webhooks/` diblokir nginx: panggil langsung ke producer dari jaringan internal (mis. skrip pipe di server mail).\n\nBody: JSON (satu objek, array, atau `{\"bounces\":[…]}`) atau email bounce mentah (DSN `multipart/report; report-type=delivery-status`). Hard bounce: delivery menjadi `failed` (`bounce: hard`), event `delivery.bounced`, dan alamat masuk opt-out (`reason: bounce`). Soft bounce hanya dicatat. Delivery dicocokkan lewat Message-ID, atau delivery email terbaru ke alamat itu dalam 30 hari.",
+        "description": "Aktif bila `BOUNCE_WEBHOOK_SECRET` diisi (selain itu 404); token dikirim di header `X-Webhook-Token`, `Authorization: Bearer <token>`, atau Basic auth (password = token); `?token=` tidak diterima karena tercatat di access log. Di docker, `/webhooks/` diblokir nginx: panggil langsung ke producer dari jaringan internal (mis. skrip pipe di server mail).\n\nBody: JSON (satu objek, array, atau `{\"bounces\":[…]}`) atau email bounce mentah (DSN `multipart/report; report-type=delivery-status`). Hard bounce: delivery menjadi `failed` (`bounce: hard`), event `delivery.bounced`, dan alamat masuk opt-out (`reason: bounce`). Soft bounce hanya dicatat. Delivery dicocokkan lewat Message-ID; tanpa itu, hanya bila alamat tersebut cuma menerima satu email dalam 30 hari (selain itu hanya opt-out yang dicatat).",
         "security": [],
         "parameters": [
           {
             "name": "X-Webhook-Token",
             "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "token",
-            "in": "query",
             "schema": {
               "type": "string"
             }

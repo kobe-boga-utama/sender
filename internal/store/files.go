@@ -188,7 +188,9 @@ func (s *Store) PurgeFiles(ctx context.Context, ttl time.Duration) (int, error) 
 			shas = append(shas, sh)
 		}
 	}
+	iterErr := rows.Err()
 	rows.Close()
+	// baris yang terbaca tetap dibersihkan blob-nya walau iterasi terputus
 	for _, sh := range shas {
 		s.removeBlobIfUnused(ctx, sh)
 	}
@@ -199,7 +201,13 @@ func (s *Store) PurgeFiles(ctx context.Context, ttl time.Duration) (int, error) 
 			}
 		}
 	}
-	s.purgeUploads(ctx, 24*time.Hour)
+	upErr := s.purgeUploads(ctx, 24*time.Hour)
+	if iterErr != nil {
+		return len(shas), fmt.Errorf("purge files: %w", iterErr)
+	}
+	if upErr != nil {
+		return len(shas), fmt.Errorf("purge uploads: %w", upErr)
+	}
 	return len(shas), nil
 }
 

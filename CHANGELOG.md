@@ -11,14 +11,19 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 - **`callback_url`** di `POST /api/v1/messages`: worker mengirim event status delivery (`delivery.sent`, `delivered`,
   `read`, `failed`, `skipped`, `bounced`) dan status akhir broadcast (`message.completed|partial|cancelled`) ke URL
   klien, ditandatangani HMAC SHA-256 (`CALLBACK_SECRET`), dengan outbox, retry backoff, dan riwayat per broadcast
-  (`GET /api/v1/messages/{id}/callbacks`, kirim ulang yang gagal). Opsi anti-SSRF `CALLBACK_BLOCK_PRIVATE`.
-- **Bounce email**: penolakan alamat saat `RCPT TO` ditandai hard bounce; webhook `POST /webhooks/bounce` menerima
-  laporan JSON atau email DSN mentah. Hard bounce otomatis masuk opt-out; delivery menampilkan `bounce`.
+  (`GET /api/v1/messages/{id}/callbacks`, kirim ulang yang gagal). Event satu broadcast dikirim berurutan. Callback
+  ke alamat loopback/privat diblokir secara default (`CALLBACK_BLOCK_PRIVATE=true`).
+- **Bounce email**: penolakan `RCPT TO` yang jelas menyatakan alamat tidak ada (kode 5.1.x/5.2.1 atau "user unknown"
+  dsb.; bukan 550 karena relay/SPF/spam) ditandai hard bounce; webhook `POST /webhooks/bounce` (token lewat header,
+  bukan query string) menerima laporan JSON atau email DSN mentah. Hard bounce otomatis masuk opt-out; delivery
+  menampilkan `bounce`. Bounce tanpa Message-ID hanya mengubah delivery bila alamatnya cuma menerima satu email
+  dalam 30 hari.
 - **Kontak, tag & impor CSV**: buku kontak dengan variabel & tag, impor/ekspor CSV (upsert, laporan per baris,
   dry-run), aksi massal, dan broadcast ke tag/kontak lewat field `contacts`. Menu **Kontak** di UI.
 - **Opt-out**: alasan opt-out (`unsubscribe`, `stop`, `bounce`, `manual`), API & tab UI untuk melihat, menambah, dan
   menghapus alamat.
-- **Audit log**: jejak aksi UI, API, publik, dan sistem (menu **Audit**, `AUDIT_TTL_DAYS`).
+- **Audit log**: jejak aksi UI, API, publik, dan sistem (menu **Audit**, `AUDIT_TTL_DAYS`). IP klien dari
+  `X-Real-IP`/`X-Forwarded-For` hanya dipercaya dari `TRUSTED_PROXIES`; `login.failed` dibatasi 1/menit per IP.
 - **Impor CSV penerima** di form Buat broadcast (tombol atau seret file): CSV dibaca di browser, diubah ke format kotak
   penerima, dan langsung tampil di kotak itu untuk diperiksa/diedit; bisa dibatalkan.
 - Migrasi `0014_phase2`.

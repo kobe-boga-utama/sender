@@ -248,11 +248,17 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) (*MessageList
 	for rows.Next() {
 		var st string
 		var n int
-		if rows.Scan(&st, &n) == nil {
-			out.StatusCounts[st] = n
+		if err := rows.Scan(&st, &n); err != nil {
+			rows.Close()
+			return nil, err
 		}
+		out.StatusCounts[st] = n
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 
 	if len(f.Statuses) > 0 {
 		where = append(where, "status IN (?"+strings.Repeat(",?", len(f.Statuses)-1)+")")
@@ -311,6 +317,10 @@ func (s *Store) PurgeMessages(ctx context.Context, before time.Time, batch int) 
 			if rows.Scan(&id) == nil {
 				ids = append(ids, id)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return total, err
 		}
 		rows.Close()
 		if len(ids) == 0 {
@@ -710,18 +720,45 @@ func (s *Store) AddOptOut(ctx context.Context, channel, address, reason string) 
 		return err
 	}
 	var ids, mids []string
+	var iterErr error
 	for rows.Next() {
 		var id, mid string
-		if rows.Scan(&id, &mid) == nil {
-			ids, mids = append(ids, id), append(mids, mid)
+		if iterErr = rows.Scan(&id, &mid); iterErr != nil {
+			break
 		}
+		ids, mids = append(ids, id), append(mids, mid)
 	}
-	if err := rows.Close(); err != nil {
-		return err
+	if iterErr == nil {
+		iterErr = rows.Err()
+	}
+	if err := rows.Close(); err != nil && iterErr == nil {
+		iterErr = err
 	}
 	for i, id := range ids {
 		s.enqueueDeliveryCallback(ctx, s.DB, id, "delivery.skipped")
 		_ = s.RefreshMessage(ctx, mids[i])
+	}
+	if iterErr != nil {
+		// UPDATE ... RETURNING sudah menerapkan semua perubahan walau pembacaan hasilnya terputus:
+		// segarkan status semua broadcast yang punya delivery ke alamat ini yang dilewati karena opt-out,
+		// supaya tidak tertahan di 'processing' (RefreshMessage idempoten).
+		if r2, err := s.DB.QueryContext(context.WithoutCancel(ctx), `SELECT DISTINCT message_id FROM deliveries WHERE channel=? AND address=? AND status='skipped' AND last_error='opted_out'`, channel, address); err == nil {
+			var all []string
+			for r2.Next() {
+				var mid string
+				if r2.Scan(&mid) == nil {
+					all = append(all, mid)
+				}
+			}
+			if e := r2.Err(); e != nil {
+				iterErr = errors.Join(iterErr, e)
+			}
+			_ = r2.Close()
+			for _, mid := range all {
+				_ = s.RefreshMessage(context.WithoutCancel(ctx), mid)
+			}
+		}
+		return fmt.Errorf("opt-out: membaca delivery yang dilewati: %w", iterErr)
 	}
 	return nil
 }
@@ -914,6 +951,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 		}
 		d.ByStatus[ch][st] = n
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -930,6 +971,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			return nil, err
 		}
 		d.Retrying[ch] = n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -949,6 +994,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			return nil, err
 		}
 		d.AvgSendSec[ch] = avg.Float64
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -979,6 +1028,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 			d.Hourly[i].Sent = n
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -996,6 +1049,10 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 		if i, ok := idx[h]; ok {
 			d.Hourly[i].Failed = n
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

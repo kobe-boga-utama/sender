@@ -2,15 +2,18 @@ package api
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"sender/internal/store"
+	"sender/internal/validate"
 )
 
-// checkCallbackURL: URL absolut http/https, maks 2048 karakter, tanpa fragment.
-func checkCallbackURL(raw string) (string, string) {
+// checkCallbackURL: URL absolut http/https, maks 2048 karakter, tanpa fragment. Bila blockPrivate,
+// host berupa IP internal atau "localhost" langsung ditolak (hostname lain tetap diperiksa worker saat dial).
+func checkCallbackURL(raw string, blockPrivate bool) (string, string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", ""
@@ -24,6 +27,12 @@ func checkCallbackURL(raw string) (string, string) {
 	}
 	if u.User != nil {
 		return "", "jangan menaruh kredensial di URL; verifikasi lewat header X-Sender-Signature"
+	}
+	if blockPrivate {
+		h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if h == "localhost" || strings.HasSuffix(h, ".localhost") || (net.ParseIP(h) != nil && validate.IsInternalIP(net.ParseIP(h))) {
+			return "", "alamat loopback/privat tidak diizinkan (CALLBACK_BLOCK_PRIVATE)"
+		}
 	}
 	u.Fragment = ""
 	return u.String(), ""

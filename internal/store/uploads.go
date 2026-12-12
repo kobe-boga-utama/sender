@@ -198,7 +198,9 @@ func (s *Store) DeleteUpload(ctx context.Context, id string) error {
 }
 
 // purgeUploads: sesi yang ditinggalkan (tidak disentuh selama ttl) beserta isi yatim di folder uploads.
-func (s *Store) purgeUploads(ctx context.Context, ttl time.Duration) {
+// Bila pembacaan hasil DELETE terputus, file yang tertinggal tetap dibersihkan oleh pemindaian folder di
+// bawah (sesinya sudah tidak ada di DB); error-nya dikembalikan.
+func (s *Store) purgeUploads(ctx context.Context, ttl time.Duration) error {
 	rows, err := s.DB.QueryContext(ctx, `DELETE FROM uploads WHERE updated_at<? RETURNING id`, TS(time.Now().Add(-ttl)))
 	if err == nil {
 		for rows.Next() {
@@ -207,11 +209,12 @@ func (s *Store) purgeUploads(ctx context.Context, ttl time.Duration) {
 				os.Remove(s.uploadPath(id))
 			}
 		}
+		err = rows.Err()
 		rows.Close()
 	}
-	ents, err := os.ReadDir(filepath.Join(s.FilesDir, "uploads"))
-	if err != nil {
-		return
+	ents, dirErr := os.ReadDir(filepath.Join(s.FilesDir, "uploads"))
+	if dirErr != nil {
+		return err
 	}
 	for _, e := range ents {
 		info, err := e.Info()
@@ -223,4 +226,5 @@ func (s *Store) purgeUploads(ctx context.Context, ttl time.Duration) {
 			os.Remove(filepath.Join(s.FilesDir, "uploads", e.Name()))
 		}
 	}
+	return err
 }

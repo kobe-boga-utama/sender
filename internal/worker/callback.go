@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"sender/internal/store"
+	"sender/internal/validate"
 )
 
 // SignCallback: tanda tangan header X-Sender-Signature = "sha256=" + hex(HMAC-SHA256(secret, timestamp + "." + body)).
@@ -45,9 +46,7 @@ func newCallbackClient(timeout time.Duration, blockPrivate bool) *http.Client {
 			if err != nil {
 				return err
 			}
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-				ip.IsUnspecified() || ip.IsMulticast() {
+			if validate.IsInternalIP(net.ParseIP(host)) {
 				return errPrivateAddr
 			}
 			return nil

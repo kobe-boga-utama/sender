@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,18 +80,27 @@ func TestCallbacksEnqueued(t *testing.T) {
 	if err != nil || c == nil || c.AttemptCount != 1 || c.URL != "https://klien.test/hook" {
 		t.Fatalf("claim callback: %v %+v", err, c)
 	}
+	// urutan per broadcast: selama callback pertama masih pending (sedang dikirim), event berikutnya tertahan
+	if c2, err := st.ClaimCallback(ctx, time.Minute); err != nil || c2 != nil {
+		t.Fatalf("callback berikutnya harus menunggu yang lebih awal: %v %+v", err, c2)
+	}
 	if err := st.MarkCallbackRetry(ctx, c.ID, 500, "HTTP 500", time.Now(), true); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := st.RetryCallbacks(ctx, "m1"); n != 1 {
 		t.Fatalf("retry callbacks: %d", n)
 	}
+	var order []string
 	for {
 		c, _ := st.ClaimCallback(ctx, time.Minute)
 		if c == nil {
 			break
 		}
+		order = append(order, c.Event)
 		_ = st.MarkCallbackDone(ctx, c.ID, 204)
+	}
+	if strings.Join(order, ",") != "delivery.sent,message.completed,delivery.read" { // urutan dibuat
+		t.Fatalf("urutan callback: %v", order)
 	}
 	if _, counts, _, _ := st.ListCallbacks(ctx, "m1", "", 50, 0); counts["done"] != 3 {
 		t.Fatalf("semua callback harus done: %v", counts)
@@ -166,6 +176,26 @@ func TestBounce(t *testing.T) {
 	}
 	if err := st.RemoveOptOut(ctx, "email", "salah@contoh.id"); err != nil || st.OptedOut(ctx, "email", "salah@contoh.id") {
 		t.Fatalf("hapus opt-out: %v", err)
+	}
+	// alamat dengan >1 email terkirim dalam 30 hari dan tanpa Message-ID: ambigu → hanya opt-out
+	newMsg(t, st, "m3", "", Delivery{ID: "e4", Channel: "email", Address: "dua@contoh.id"})
+	newMsg(t, st, "m4", "", Delivery{ID: "e5", Channel: "email", Address: "dua@contoh.id"})
+	for i := 0; i < 2; i++ {
+		x, _ := st.Claim(ctx, "email", time.Minute, nil)
+		if x == nil || x.Address != "dua@contoh.id" {
+			t.Fatalf("claim dua %d: %+v", i, x)
+		}
+		if err := st.MarkSent(ctx, x, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, err := st.RecordBounce(ctx, Bounce{Address: "dua@contoh.id", Kind: "hard"}); err != nil || res.DeliveryID != "" || !res.Suppressed {
+		t.Fatalf("bounce ambigu: %v %+v", err, res)
+	}
+	for _, mid := range []string{"m3", "m4"} {
+		if ds, _, _ := st.ListDeliveries(ctx, mid, "", "", 10, 0); len(ds) != 1 || ds[0].Status != "sent" || ds[0].Bounce != "" {
+			t.Fatalf("bounce ambigu tidak boleh mengubah delivery %s: %+v", mid, ds)
+		}
 	}
 	// alamat tak dikenal: tetap disuppress walau delivery-nya tidak ada
 	if res, err := st.RecordBounce(ctx, Bounce{Address: "lain@contoh.id"}); err != nil || res.DeliveryID != "" || !res.Suppressed {
