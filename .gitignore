@@ -12,3 +12,5 @@ media-dev/
 .codegraph/
 deploy/htpasswd
 .claude/settings.local.json
+.env.cloudflared
+.env.cloudflared-dev

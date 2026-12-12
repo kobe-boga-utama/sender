@@ -4,9 +4,10 @@
 # Project, nama kontainer, volume, port, dan sesi WAHA sendiri, jadi dev dan prod bisa jalan bersamaan:
 #   UI (Vite HMR)  http://localhost:5173      API langsung  http://localhost:8081
 #   database       volume sender-dev_data     sesi WhatsApp ./sessions-dev (scan QR sekali untuk dev)
-# Cloudflare Tunnel (opsional), di .env:
-#   COMPOSE_PROFILES=tunnel  CLOUDFLARE_TUNNEL_TOKEN=...  DEV_PUBLIC_URL=https://sender-dev.domainanda.com
-#   Public Hostname di dashboard Cloudflare: Service HTTP → ui:5173 (dev), sender-nginx:80 (produksi)
+# Cloudflare Tunnel (opsional), lewat COMPOSE_PROFILES di .env:
+#   dev-tunnel    tunnel bertoken (tunnel terpisah dari produksi), token di .env.cloudflared-dev (TUNNEL_TOKEN=...)
+#                 + DEV_PUBLIC_URL=https://sender-dev.domainanda.com; Public Hostname: Service HTTP → ui:5173
+#   quick-tunnel  tanpa domain/token, URL acak *.trycloudflare.com: make dev-tunnel-url
 # producer/worker: source di-mount ke /src, air membangun ulang saat *.go berubah (.air.toml).
 name: sender-dev
 
@@ -39,6 +40,8 @@ services:
       WAHA_URL: http://waha:3000
       SENDER_ADDR: :8080
       PUBLIC_URL: ${DEV_PUBLIC_URL:-http://localhost:${UI_DEV_PORT:-5173}}
+      # IP klien asli lewat Vite (xfwd) dan cloudflared (X-Forwarded-For dari Cloudflare)
+      TRUSTED_PROXIES: ui,cloudflared,cloudflared-quick
     ports: ["127.0.0.1:${API_DEV_PORT:-8081}:8080"]
 
   worker:
@@ -71,17 +74,16 @@ services:
   cloudflared:
     container_name: sender-dev-cloudflared
     image: cloudflare/cloudflared:latest
-    profiles: [tunnel]
+    profiles: [dev-tunnel]
     command: ["tunnel", "--no-autoupdate", "run"]
-    environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    env_file: [{ path: .env.cloudflared-dev, required: true }]
     depends_on: [ui]
-    # main-network: agar tunnel yang sama juga menjangkau stack produksi (sender-nginx:80)
-    networks: [default, main-network]
     restart: unless-stopped
     logging: *logging
 
   # Quick Tunnel: tanpa domain & token, URL acak *.trycloudflare.com (berganti tiap restart).
+  # PUBLIC_URL tetap DEV_PUBLIC_URL/localhost: cookie tanpa Secure dan link unduhan tidak bisa
+  # dibuka penerima. Cukup untuk mencoba UI, bukan untuk kirim file ke penerima.
   # Aktif dengan COMPOSE_PROFILES=quick-tunnel; lihat URL-nya: make dev-tunnel-url
   cloudflared-quick:
     container_name: sender-dev-cloudflared-quick
@@ -114,8 +116,6 @@ services:
 networks:
   lerd:
     external: true # Mailpit (SMTP_HOST=lerd-mailpit)
-  main-network:
-    external: true # network stack produksi (docker network create main-network)
 
 volumes:
   data:

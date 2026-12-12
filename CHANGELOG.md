@@ -6,6 +6,26 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+### Ditambahkan
+
+- **Cloudflare Tunnel**: stack dev punya profil `dev-tunnel` (tunnel bertoken, `DEV_PUBLIC_URL`) dan `quick-tunnel`
+  (URL acak `*.trycloudflare.com`, `make dev-tunnel-url`); produksi lewat service cloudflared di
+  `docker-compose.override.yml` (contoh di README). Token di `.env.cloudflared`/`.env.cloudflared-dev`, tidak ikut
+  masuk ke kontainer aplikasi.
+- nginx mendengarkan port 8000 khusus tunnel (tidak dipublish) yang memakai `CF-Connecting-IP` sebagai IP klien.
+
+### Keamanan
+
+- Login UI dibatasi 10 percobaan gagal per IP per 15 menit (`429`); percobaan dipesan sebelum password diperiksa
+  sehingga request paralel tidak bisa melewati batas.
+- Proxy Vite dev tidak lagi meneruskan `/webhooks/*`, meneruskan IP klien lewat `X-Forwarded-For`, dan membuang
+  `X-Real-IP` kiriman klien.
+
+### Diubah
+
+- `make dev-down` dan `make docker-down` menghentikan service dari semua profil, jadi network bisa dihapus walau
+  `COMPOSE_PROFILES` sudah diganti.
+
 ## [1.1.0] - 2026-12-12
 
 Fase 2: callback status, bounce email, buku kontak, audit log, serta tampilan baru yang gelap dan ramah ponsel.

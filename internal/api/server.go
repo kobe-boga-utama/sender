@@ -52,6 +52,9 @@ type Server struct {
 	failByIP   map[string]time.Time // audit login.failed terakhir per IP
 	failWindow time.Time            // awal jendela 1 menit untuk batas global
 	failCount  int
+
+	loginMu    sync.Mutex
+	loginTries map[string]*loginTry // percobaan login per IP (loginlimit.go)
 }
 
 // allowFailedLoginAudit: maksimal 1 catatan login.failed per IP per menit dan 20 per menit total,
@@ -292,10 +295,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "body tidak valid", nil)
 		return
 	}
+	ip := s.clientIP(r)
+	if ok, wait := s.loginBegin(ip); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, 429, fmt.Sprintf("terlalu banyak percobaan login, coba lagi dalam %d menit", int(wait.Minutes())+1), nil)
+		return
+	}
 	okU := subtle.ConstantTimeCompare([]byte(in.Username), []byte(s.cfg.AdminUser)) == 1
 	okP := subtle.ConstantTimeCompare([]byte(in.Password), []byte(s.cfg.AdminPass)) == 1
 	if !okU || !okP {
-		ip := s.clientIP(r)
 		if s.allowFailedLoginAudit(ip) {
 			// actor hanya username asli bila cocok (password salah); nama lain kiriman penyerang masuk
 			// detail saja, supaya daftar filter actor tidak terisi sampah.
@@ -309,6 +317,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "username atau password salah", nil)
 		return
 	}
+	s.loginSucceeded(ip)
 	raw := base64.RawURLEncoding.EncodeToString([]byte(in.Username + "|" + strconv.FormatInt(time.Now().Add(12*time.Hour).Unix(), 10)))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: raw + "." + s.sign(raw), Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), MaxAge: 12 * 3600})

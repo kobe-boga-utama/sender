@@ -8,3 +8,5 @@ data
 sessions
 media
 web/node_modules
+.env.*
+!.env.example

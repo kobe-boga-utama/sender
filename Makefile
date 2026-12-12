@@ -9,16 +9,21 @@ run:   build ; ./bin/sender
 #   Ctrl+C hanya berhenti mengikuti log; kontainer tetap jalan. Hentikan dengan `make dev-down`.
 DEV_COMPOSE = docker compose -f docker-compose.dev.yml
 dev:      ; $(DEV_COMPOSE) up -d --build && $(DEV_COMPOSE) logs -f --tail=30 producer worker ui
-# dev-down: semua profil (tunnel, quick-tunnel), supaya kontainer dari profil yang sudah dimatikan tetap ikut dihapus
+# dev-down: semua profil (dev-tunnel, quick-tunnel), supaya kontainer dari profil yang sudah dimatikan tetap ikut dihapus
 dev-down: ; $(DEV_COMPOSE) --profile '*' down --remove-orphans
 dev-logs: ; $(DEV_COMPOSE) logs -f --tail=100
-dev-tunnel-url: ; @docker logs sender-dev-cloudflared-quick 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+# URL Quick Tunnel yang aktif; gagal dengan pesan bila kontainernya tidak jalan atau URL belum muncul
+dev-tunnel-url: ; @[ "$$(docker inspect -f '{{.State.Running}}' sender-dev-cloudflared-quick 2>/dev/null)" = true ] \
+	  || { echo "Quick Tunnel tidak jalan: isi COMPOSE_PROFILES=quick-tunnel di .env lalu make dev" >&2; exit 1; }; \
+	url=$$(docker logs sender-dev-cloudflared-quick 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1); \
+	[ -n "$$url" ] || { echo "URL belum muncul di log; coba lagi sebentar atau: docker restart sender-dev-cloudflared-quick" >&2; exit 1; }; \
+	echo "$$url"
 test:  ; go test ./cmd/... ./internal/... ./web   # bukan ./...: web/node_modules berisi paket Go
 
 # docker compose (butuh .env)
 docker-build: ; docker compose build
 docker-up:    ; docker compose up -d --build
-docker-down:  ; docker compose down
+docker-down:  ; docker compose --profile '*' down --remove-orphans
 docker-logs:  ; docker compose logs -f --tail=100
 reset:        ; go run ./cmd/sender reset
 docker-reset: ; docker compose exec worker sender reset

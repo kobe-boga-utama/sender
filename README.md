@@ -29,7 +29,7 @@ kontak/tag/impor CSV, dan audit log.
 
 - [Arsitektur](#arsitektur)
 - [Mulai cepat](#mulai-cepat)
-- [Deploy dengan Docker Compose](#deploy-dengan-docker-compose)
+- [Deploy dengan Docker Compose](#deploy-dengan-docker-compose) · [Cloudflare Tunnel](#cloudflare-tunnel)
 - [Konfigurasi](#konfigurasi)
 - [API](#api)
 - [Fitur](#fitur):
@@ -172,6 +172,7 @@ SMTP_FROM=Nama <akun@gmail.com>
 | Target | Keterangan |
 |---|---|
 | `make dev` / `make dev-down` / `make dev-logs` | stack dev di kontainer dengan hot reload (UI :5173, API :8081), terpisah dari produksi / hentikan / log |
+| `make dev-tunnel-url` | URL Quick Tunnel dev yang aktif (lihat [Cloudflare Tunnel](#cloudflare-tunnel)) |
 | `make build` / `make run` | build UI + binary ke `bin/sender` / build lalu jalankan |
 | `make ui` | `npm install && npm run build` di `web/` |
 | `make test` | `go test ./...` |
@@ -201,6 +202,56 @@ make docker-up                           # nginx + producer + worker + waha
 dilakukan dari halaman **Layanan** di UI Sender. WAHA mengirim event `message.ack` & `message` langsung ke
 `http://producer:8080/webhooks/waha` (HMAC SHA-512 dengan `WAHA_WEBHOOK_SECRET`); `/webhooks/` diblokir di nginx.
 Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
+
+**Login UI** dibatasi 10 percobaan gagal per IP per 15 menit (setelah itu `429` sampai jendelanya habis; login
+berhasil mengosongkan hitungan).
+
+### Cloudflare Tunnel
+
+Membuka Sender ke internet lewat [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+tanpa membuka port. Domain harus dikelola DNS Cloudflare (nameserver diarahkan ke Cloudflare; domain boleh dibeli di
+mana saja). Token tunnel ada di Zero Trust → **Networks → Tunnels** → tunnel → **Configure** (string setelah
+`--token`). Token disimpan di file tersendiri (sudah di `.gitignore`), bukan di `.env`, supaya tidak ikut masuk ke
+kontainer aplikasi.
+
+Dev dan produksi memakai **tunnel berbeda**: satu token yang jalan di dua tempat membuat Cloudflare membagi request
+secara acak ke kedua stack. Profil dipilih lewat `COMPOSE_PROFILES` di `.env` (gabungkan dengan koma).
+
+**Produksi.** Service cloudflared tidak ada di `docker-compose.yml`, supaya server yang tidak memakai tunnel tidak
+terpengaruh. Tambahkan di `docker-compose.override.yml` (lokal, tidak di-commit) pada mesin yang memakai tunnel:
+
+```yaml
+services:
+  cloudflared:
+    container_name: sender-cloudflared
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: [{ path: .env.cloudflared, required: true }] # TUNNEL_TOKEN=...
+    depends_on: [nginx]
+    restart: always
+    networks: [main-network]
+    logging: # anchor *logging dari docker-compose.yml tidak berlaku lintas file
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+```
+
+Lalu isi `.env.cloudflared` (`TUNNEL_TOKEN=...`), `COMPOSE_PROFILES=tunnel`, `PUBLIC_URL=https://sender.domainanda.com`,
+dan `make docker-up`. Public Hostname di dashboard: Service `HTTP` → **`sender-nginx:8000`**. Port 8000 milik nginx
+hanya untuk tunnel (tidak dipublish ke host) dan satu-satunya port yang memercayai `CF-Connecting-IP`, jadi audit log
+dan batas login memakai IP klien asli; di port 80 header itu diabaikan agar tidak bisa dipalsukan.
+
+**Dev** (`docker-compose.dev.yml`, service sudah tersedia):
+
+| Profil | Kebutuhan | Keterangan |
+|---|---|---|
+| `dev-tunnel` | `.env.cloudflared-dev` (`TUNNEL_TOKEN=...`), `DEV_PUBLIC_URL=https://sender-dev.domainanda.com` | Public Hostname: Service `HTTP` → `ui:5173`. Host `DEV_PUBLIC_URL` otomatis diizinkan Vite. |
+| `quick-tunnel` | tidak ada | URL acak `*.trycloudflare.com`, berganti tiap restart: `make dev-tunnel-url`. `PUBLIC_URL` tidak ikut URL itu, jadi cookie tanpa `Secure` dan link unduhan tidak bisa dibuka penerima; cukup untuk mencoba UI. |
+
+Lewat tunnel dev, `/webhooks/*` tidak diteruskan Vite (sama seperti nginx produksi), dan IP klien diteruskan lewat
+`X-Forwarded-For` (`TRUSTED_PROXIES` dev: `ui,cloudflared,cloudflared-quick`). Dev memakai `ADMIN_USER`/`ADMIN_PASS`
+yang sama dengan produksi (satu `.env`), jadi pakai password yang kuat sebelum membukanya ke internet.
+`make dev-down` dan `make docker-down` menghentikan service dari semua profil.
 
 ## Konfigurasi
 
