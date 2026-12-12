@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strconv"
@@ -53,9 +54,10 @@ type proxySet struct {
 	nets  []*net.IPNet
 	hosts []string
 
-	mu       sync.Mutex
-	resolved []net.IP
-	at       time.Time
+	mu         sync.Mutex
+	resolved   []net.IP
+	at         time.Time // 0 = belum pernah di-resolve
+	refreshing bool
 }
 
 func newProxySet(entries []string) *proxySet {
@@ -79,6 +81,12 @@ func newProxySet(entries []string) *proxySet {
 	return p
 }
 
+const (
+	proxyResolveTTL     = 30 * time.Second
+	proxyResolveTimeout = 3 * time.Second
+	proxyRetryAfter     = 5 * time.Second // setelah resolve gagal, coba lagi lebih cepat dari TTL
+)
+
 func (p *proxySet) trusted(ip net.IP) bool {
 	if ip == nil {
 		return false
@@ -92,21 +100,55 @@ func (p *proxySet) trusted(ip net.IP) bool {
 		return false
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if time.Since(p.at) > 30*time.Second {
-		var ips []net.IP
-		for _, h := range p.hosts {
-			addrs, _ := net.LookupIP(h)
-			ips = append(ips, addrs...)
-		}
-		p.resolved, p.at = ips, time.Now()
+	first, stale := p.at.IsZero(), time.Since(p.at) > proxyResolveTTL
+	start := stale && !p.refreshing
+	if start {
+		p.refreshing = true
 	}
+	p.mu.Unlock()
+	if start {
+		if first {
+			p.refresh() // sekali di awal: tanpa hasil, proxy sah pun belum dikenali
+		} else {
+			go p.refresh() // selanjutnya di latar belakang; request memakai hasil terakhir
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, a := range p.resolved {
 		if a.Equal(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+// refresh me-resolve hostname di luar lock dengan batas waktu. Bila gagal, hasil sebelumnya dipertahankan.
+func (p *proxySet) refresh() {
+	ctx, cancel := context.WithTimeout(context.Background(), proxyResolveTimeout)
+	defer cancel()
+	var ips []net.IP
+	ok := true
+	for _, h := range p.hosts {
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, h)
+		if err != nil {
+			ok = false
+			continue
+		}
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refreshing = false
+	if len(ips) > 0 {
+		p.resolved = ips
+	}
+	p.at = time.Now()
+	if !ok || len(ips) == 0 {
+		p.at = time.Now().Add(proxyRetryAfter - proxyResolveTTL)
+	}
 }
 
 // listAudit: GET /api/ui/audit?action=&actor=&source=&q=&from=&to=&limit=&offset= (khusus operator UI).

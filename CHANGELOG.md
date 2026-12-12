@@ -28,6 +28,20 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
   penerima, dan langsung tampil di kotak itu untuk diperiksa/diedit; bisa dibatalkan.
 - Migrasi `0014_phase2`.
 
+### Diperbaiki
+
+- Impor kontak: file CSV > 20 MB ditolak dengan `413` (sebelumnya dipotong diam-diam); nomor baris pada laporan error
+  mengikuti baris di file walau ada field multi-baris.
+- Ekspor kontak: kolom email ikut dinetralkan dari formula injection; nilai berawalan `'` dikembalikan saat impor; nama
+  variabel yang bentrok dengan header baku (`nama`, `wa`, `tag`, …) diekspor sebagai `var:nama` agar bisa diimpor ulang.
+- Broadcast: satu alamat per kanal hanya dikirimi sekali walau muncul di penerima eksplisit dan tag/kontak.
+- `delivery.skipped` kini juga dikirim untuk penerima yang langsung dilewati saat broadcast dibuat; hard bounce juga
+  mengirim `delivery.failed`.
+- Anti-SSRF: alamat IPv6 yang membungkus IPv4 internal (NAT64, 6to4, IPv4-compatible, Teredo) dan rentang khusus
+  (198.18.0.0/15, 192.0.0.0/24, dokumentasi, 240.0.0.0/4) ikut diblokir.
+- `TRUSTED_PROXIES` berisi hostname di-resolve dengan batas waktu di luar lock dan hasil terakhir dipertahankan bila gagal.
+- `POST /messages/{id}/callbacks/retry` membalas `500` (bukan `404`) pada kegagalan database.
+
 ## [1.0.0] - 2026-12-11
 
 Rilis publik pertama Sender: layanan broadcast notifikasi WhatsApp & Email self-hosted dalam satu binary Go.

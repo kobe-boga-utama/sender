@@ -294,18 +294,33 @@ var csvCols = map[string]string{
 	"tags": "tags", "tag": "tags", "label": "tags",
 }
 
-const maxImportRows = 50000
+const (
+	maxImportRows  = 50000
+	maxImportBytes = 20 << 20
+)
 
 // importContacts: POST /api/v1/contacts/import?tags=a,b — CSV (baris pertama = header) sebagai body mentah
 // (text/csv) atau multipart field "file". Kontak yang sudah ada (nomor/email sama) diperbarui.
 // dry_run=true hanya memvalidasi.
 func (s *Server) importContacts(w http.ResponseWriter, r *http.Request, c caller) {
-	var src io.Reader = io.LimitReader(r.Body, 20<<20)
+	// MaxBytesReader (bukan LimitReader): file yang melebihi batas ditolak, tidak dipotong diam-diam
+	// (baris terakhir yang terpotong bisa tersimpan sebagai kontak dengan nomor salah).
+	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
+	tooBig := func(err error) bool {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			writeErr(w, 413, "file CSV terlalu besar", map[string]int64{"max_bytes": maxImportBytes})
+			return true
+		}
+		return false
+	}
+	var src io.Reader = r.Body
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
-		r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
 		f, _, err := r.FormFile("file")
 		if err != nil {
-			writeErr(w, 400, "field file wajib", nil)
+			if !tooBig(err) {
+				writeErr(w, 400, "field file wajib", nil)
+			}
 			return
 		}
 		defer f.Close()
@@ -313,7 +328,9 @@ func (s *Server) importContacts(w http.ResponseWriter, r *http.Request, c caller
 	}
 	raw, err := io.ReadAll(src)
 	if err != nil {
-		writeErr(w, 400, "body tidak terbaca", nil)
+		if !tooBig(err) {
+			writeErr(w, 400, "body tidak terbaca", nil)
+		}
 		return
 	}
 	extra, badTags := store.NormalizeTags(splitList(r.URL.Query().Get("tags")))
@@ -364,6 +381,10 @@ func (s *Server) parseContactsCSV(raw []byte, extraTags []string) ([]store.Impor
 	for i, h := range header {
 		h = strings.TrimSpace(h)
 		key := csvCols[strings.ToLower(h)]
+		if len(h) > 4 && strings.EqualFold(h[:4], "var:") {
+			// "var:nama" = variabel bernama "nama" (dipakai ekspor untuk nama variabel yang bentrok dengan header baku)
+			h, key = h[4:], ""
+		}
 		if key == "" {
 			if !varKeyRe.MatchString(h) {
 				return nil, nil, fmt.Errorf("kolom %q: nama variabel hanya huruf, angka, _ (maks 40)", h)
@@ -381,7 +402,7 @@ func (s *Server) parseContactsCSV(raw []byte, extraTags []string) ([]store.Impor
 	}
 	var rows []store.ImportRow
 	errs := []store.ImportError{}
-	for line := 2; ; line++ {
+	for {
 		rec, err := cr.Read()
 		if err == io.EOF {
 			break
@@ -393,6 +414,7 @@ func (s *Server) parseContactsCSV(raw []byte, extraTags []string) ([]store.Impor
 			}
 			return nil, nil, err
 		}
+		line, _ := cr.FieldPos(0) // nomor baris di file (bukan urutan record: field bertanda kutip bisa multi-baris)
 		if len(rows)+len(errs) >= maxImportRows {
 			return nil, nil, fmt.Errorf("maks %d baris per impor", maxImportRows)
 		}
@@ -402,7 +424,7 @@ func (s *Server) parseContactsCSV(raw []byte, extraTags []string) ([]store.Impor
 			if i >= len(cols) {
 				break
 			}
-			v = strings.TrimSpace(v)
+			v = unCSVSafe(strings.TrimSpace(v))
 			if v != "" {
 				empty = false
 			}
@@ -458,9 +480,16 @@ func (s *Server) exportContacts(w http.ResponseWriter, r *http.Request, c caller
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="kontak-`+time.Now().Format("20060102")+`.csv"`)
 	cw := csv.NewWriter(w)
-	_ = cw.Write(append([]string{"name", "phone", "email", "tags"}, vars...))
+	hdr := []string{"name", "phone", "email", "tags"}
+	for _, k := range vars {
+		if csvCols[strings.ToLower(k)] != "" {
+			k = "var:" + k // bentrok dengan header baku (nama, wa, tag, …): beri awalan agar bisa diimpor ulang
+		}
+		hdr = append(hdr, k)
+	}
+	_ = cw.Write(hdr)
 	for _, ct := range items {
-		rec := []string{csvSafe(ct.Name), ct.Phone, ct.Email, csvSafe(strings.Join(ct.Tags, "|"))}
+		rec := []string{csvSafe(ct.Name), csvSafe(ct.Phone), csvSafe(ct.Email), csvSafe(strings.Join(ct.Tags, "|"))}
 		for _, k := range vars {
 			rec = append(rec, csvSafe(ct.Vars[k]))
 		}
@@ -474,6 +503,15 @@ func (s *Server) exportContacts(w http.ResponseWriter, r *http.Request, c caller
 func csvSafe(v string) string {
 	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
 		return "'" + v
+	}
+	return v
+}
+
+// unCSVSafe membalik csvSafe saat impor: "'" di depan karakter pemicu formula dibuang, supaya
+// ekspor → impor ulang tidak mengubah nilai (mis. "-5000" menjadi "'-5000").
+func unCSVSafe(v string) string {
+	if len(v) > 1 && v[0] == '\'' && strings.ContainsRune("=+-@\t\r", rune(v[1])) {
+		return v[1:]
 	}
 	return v
 }

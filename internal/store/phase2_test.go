@@ -144,6 +144,17 @@ func TestBounce(t *testing.T) {
 	if err != nil || res.DeliveryID != d.ID || !res.Suppressed || res.Address != d.Address {
 		t.Fatalf("hard bounce: %v %+v", err, res)
 	}
+	// hard bounce menjadi failed → delivery.failed juga dikirim (selain delivery.bounced)
+	cbs, _, _, _ := st.ListCallbacks(ctx, "m1", "", 50, 0)
+	ev := map[string]int{}
+	for _, c := range cbs {
+		if c.DeliveryID == d.ID {
+			ev[c.Event]++
+		}
+	}
+	if ev["delivery.failed"] != 1 || ev["delivery.bounced"] != 1 {
+		t.Fatalf("event hard bounce: %v", ev)
+	}
 	// soft bounce lewat alamat: status tetap sent
 	if res, err := st.RecordBounce(ctx, Bounce{Address: d2.Address, Kind: "soft"}); err != nil || res.DeliveryID != d2.ID || res.Suppressed {
 		t.Fatalf("soft bounce: %v %+v", err, res)

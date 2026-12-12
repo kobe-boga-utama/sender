@@ -204,7 +204,16 @@ func (s *Store) applyBounce(ctx context.Context, id, mid, cur, kind, reason stri
 	}
 	var err error
 	if kind == "hard" && cur != "skipped" && cur != "cancelled" {
-		_, err = s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', bounce='hard', bounced_at=?, last_error=?, locked_until=NULL WHERE id=?`, now, msg, id)
+		// guard status=cur: bila delivery sudah berubah sejak dibaca (mis. worker lain), jangan menimpanya
+		r, e := s.DB.ExecContext(ctx, `UPDATE deliveries SET status='failed', bounce='hard', bounced_at=?, last_error=?, locked_until=NULL WHERE id=? AND status=?`, now, msg, id, cur)
+		if e != nil {
+			return e
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return nil
+		}
+		// delivery menjadi failed: konsumen callback yang menunggu delivery.sent/failed tetap menerima event akhir
+		s.enqueueDeliveryCallback(ctx, s.DB, id, "delivery.failed")
 	} else {
 		// soft bounce (atau delivery yang sudah dilewati): catat saja, jangan turunkan status / timpa hard
 		_, err = s.DB.ExecContext(ctx, `UPDATE deliveries SET bounce=CASE WHEN bounce='hard' THEN 'hard' ELSE ? END, bounced_at=COALESCE(bounced_at,?) WHERE id=?`, kind, now, id)

@@ -162,6 +162,15 @@ func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) er
 			return err
 		}
 	}
+	// delivery yang langsung dilewati saat dibuat (opt-out / tanpa alamat) juga mengirim delivery.skipped;
+	// diantre sebelum message.completed (dibuat RefreshMessage setelah ini) agar urutan event benar.
+	if m.CallbackURL != "" {
+		for _, d := range ds {
+			if d.Status == "skipped" {
+				s.enqueueDeliveryCallback(ctx, tx, d.ID, "delivery.skipped")
+			}
+		}
+	}
 	return tx.Commit()
 }
 

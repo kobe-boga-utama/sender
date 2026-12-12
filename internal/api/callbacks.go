@@ -61,8 +61,11 @@ func (s *Server) listCallbacks(w http.ResponseWriter, r *http.Request, _ caller)
 // retryCallbacks: POST /api/v1/messages/{id}/callbacks/retry — antre ulang callback yang gagal.
 func (s *Server) retryCallbacks(w http.ResponseWriter, r *http.Request, c caller) {
 	id := r.PathValue("id")
-	if _, err := s.st.GetMessage(r.Context(), id); err != nil {
+	if _, err := s.st.GetMessage(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "tidak ditemukan", nil)
+		return
+	} else if err != nil {
+		writeErr(w, 500, "gagal membaca", nil)
 		return
 	}
 	n, err := s.st.RetryCallbacks(r.Context(), id)
