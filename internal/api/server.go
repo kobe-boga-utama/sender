@@ -296,7 +296,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
-	if ok, wait := s.loginBegin(ip); !ok {
+	if weakAdminPass(s.cfg.AdminPass) && !localIP(ip) {
+		// password bawaan/contoh: hanya boleh login dari jaringan lokal, bukan lewat internet (tunnel)
+		writeErr(w, 403, "ADMIN_PASS masih bawaan; login dari luar jaringan lokal ditolak sampai ADMIN_PASS diganti", nil)
+		return
+	}
+	if ok, wait, first := s.loginBegin(ip); !ok {
+		if first {
+			_ = s.st.Audit(r.Context(), "unknown", "ui", "login.locked", "",
+				map[string]string{"username": truncRunes(in.Username, 64), "until": time.Now().Add(wait).Format(time.RFC3339)}, ip)
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeErr(w, 429, fmt.Sprintf("terlalu banyak percobaan login, coba lagi dalam %d menit", int(wait.Minutes())+1), nil)
 		return

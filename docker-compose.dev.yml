@@ -40,8 +40,9 @@ services:
       WAHA_URL: http://waha:3000
       SENDER_ADDR: :8080
       PUBLIC_URL: ${DEV_PUBLIC_URL:-http://localhost:${UI_DEV_PORT:-5173}}
-      # IP klien asli lewat Vite (xfwd) dan cloudflared (X-Forwarded-For dari Cloudflare)
-      TRUSTED_PROXIES: ui,cloudflared,cloudflared-quick
+      # IP klien asli lewat Vite (xfwd) dan cloudflared (X-Forwarded-For dari Cloudflare). Nama kontainer,
+      # bukan nama service: producer juga ada di network lerd, tempat project lain bisa punya service "ui".
+      TRUSTED_PROXIES: sender-dev-ui,sender-dev-cloudflared,sender-dev-cloudflared-quick
     ports: ["127.0.0.1:${API_DEV_PORT:-8081}:8080"]
 
   worker:
