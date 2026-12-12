@@ -129,22 +129,32 @@ export function uploadFile(file, onProgress, onStatus) {
 
   const fail = (status, data, msg) => new ApiError(status, data?.error ? data : { error: msg ?? `HTTP ${status}` })
   const aborted = () => new ApiError(0, { error: 'dibatalkan' })
-  const retryable = (r) => r.status === 0 || r.status === 408 || r.status === 429 || r.status >= 500 || (r.status === 400 && r.data?.details?.offset != null)
+  const retryable = (r) =>
+    r.status === 0 ||
+    r.status === 408 ||
+    r.status === 429 ||
+    r.status >= 500 ||
+    (r.status === 400 && r.data?.details?.offset != null)
 
   const promise = (async () => {
     let fails = 0
     // tunggu dengan backoff; lempar bila sudah terlalu sering gagal
     const backoff = async () => {
       if (cancelled) throw aborted()
-      if (++fails > MAX_FAILS) throw new ApiError(0, { error: 'Koneksi terlalu tidak stabil, unggahan dihentikan. Coba lagi nanti.' })
-      onStatus?.(navigator.onLine === false ? 'Offline, menunggu koneksi…' : `Koneksi terputus, mencoba lagi (${fails})…`)
+      if (++fails > MAX_FAILS)
+        throw new ApiError(0, { error: 'Koneksi terlalu tidak stabil, unggahan dihentikan. Coba lagi nanti.' })
+      onStatus?.(
+        navigator.onLine === false ? 'Offline, menunggu koneksi…' : `Koneksi terputus, mencoba lagi (${fails})…`,
+      )
       await sleep(Math.min(30_000, 1000 * 2 ** Math.min(fails - 1, 5)))
       if (cancelled) throw aborted()
     }
 
     let r
     for (;;) {
-      r = await send('POST', '/api/v1/uploads', JSON.stringify({ name: file.name, size: file.size, mime: file.type }), { 'Content-Type': 'application/json' })
+      r = await send('POST', '/api/v1/uploads', JSON.stringify({ name: file.name, size: file.size, mime: file.type }), {
+        'Content-Type': 'application/json',
+      })
       if (r.status === 201) break
       if (cancelled) throw aborted()
       if (!retryable(r)) throw fail(r.status, r.data, r.status === 413 ? 'File terlalu besar' : undefined)

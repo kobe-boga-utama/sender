@@ -6,7 +6,9 @@
 
 <div class="mb-4 sm:mb-6">
   <h1 class="text-xl font-medium sm:text-2xl">Layanan</h1>
-  <p class="mt-1 text-sm text-ink-3">Apakah setiap kanal tersambung, dan adakah pesan yang macet. Diperbarui tiap 10 detik.</p>
+  <p class="mt-1 text-sm text-ink-3">
+    Apakah setiap kanal tersambung, dan adakah pesan yang macet. Diperbarui tiap 10 detik.
+  </p>
 </div>
 
 <!-- statistik selebar penuh, lalu satu grid card: tiap sesi WA + Email -->

@@ -13,11 +13,13 @@
   <div class="space-y-0.5">
     {#each Object.entries(counts) as [ch, by]}
       <div class="flex items-center gap-2">
-        <span class="flex w-4 shrink-0 text-ink-3" title="{META[ch]?.[1] ?? ch} · {total(by)}"><Icon name={META[ch]?.[0] ?? 'send'} size={13} /></span>
+        <span class="flex w-4 shrink-0 text-ink-3" title="{META[ch]?.[1] ?? ch} · {total(by)}">
+          <Icon name={META[ch]?.[0] ?? 'send'} size={13} />
+        </span>
         <span class="w-7 shrink-0 text-right text-xs text-ink-3 tabular-nums">{total(by)}</span>
         <div class="flex h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-2">
           {#each BAR_ORDER.filter((s) => by[s]) as s}
-            <div class="{STATUS_BAR[s]}" style="width:{(by[s] / total(by)) * 100}%" title="{s}: {by[s]}"></div>
+            <div class={STATUS_BAR[s]} style="width:{(by[s] / total(by)) * 100}%" title="{s}: {by[s]}"></div>
           {/each}
         </div>
         <div class="flex flex-wrap gap-1">
@@ -36,7 +38,11 @@
         </div>
         <div class="flex h-1.5 overflow-hidden rounded-full bg-surface-2">
           {#each BAR_ORDER.filter((s) => by[s]) as s}
-            <div class="{STATUS_BAR[s]} transition-all" style="width:{(by[s] / total(by)) * 100}%" title="{s}: {by[s]}"></div>
+            <div
+              class="{STATUS_BAR[s]} transition-all"
+              style="width:{(by[s] / total(by)) * 100}%"
+              title="{s}: {by[s]}"
+            ></div>
           {/each}
         </div>
         <div class="mt-1 flex flex-wrap gap-1">

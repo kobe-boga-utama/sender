@@ -1,19 +1,19 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Token dari DESIGN.md. Tema gelap saja (keputusan pemilik); kelas .dark dipasang permanen di <html>
    agar varian dark: pada warna status tetap berlaku. */
 :root {
-  --canvas: #08090a;      /* Void: kanvas halaman */
-  --surface: #0f1011;     /* Carbon: kartu, sidebar */
-  --surface-2: #161718;   /* Obsidian: panel bertingkat, hover */
-  --surface-3: #23252a;   /* Slate: tint interaktif */
-  --line: #23252a;        /* Graphite: garis rambut */
-  --line-2: #383b3f;      /* Smoke: garis lebih tegas */
-  --ink: #f7f8f8;         /* judul dan teks utama */
-  --ink-2: #d0d6e0;       /* Mist: teks isi */
-  --ink-3: #8a8f98;       /* Fog: metadata; 5.9:1 di atas Obsidian */
-  --brand: #e4f222;       /* Acid Lime: satu aksi utama per layar dan penanda nav aktif */
+  --canvas: #08090a; /* Void: kanvas halaman */
+  --surface: #0f1011; /* Carbon: kartu, sidebar */
+  --surface-2: #161718; /* Obsidian: panel bertingkat, hover */
+  --surface-3: #23252a; /* Slate: tint interaktif */
+  --line: #23252a; /* Graphite: garis rambut */
+  --line-2: #383b3f; /* Smoke: garis lebih tegas */
+  --ink: #f7f8f8; /* judul dan teks utama */
+  --ink-2: #d0d6e0; /* Mist: teks isi */
+  --ink-3: #8a8f98; /* Fog: metadata; 5.9:1 di atas Obsidian */
+  --brand: #e4f222; /* Acid Lime: satu aksi utama per layar dan penanda nav aktif */
   --brand-hover: #eef66b;
   --brand-ink: #08090a;
   --brand-soft: rgb(255 255 255 / 0.05);
@@ -36,8 +36,8 @@
   --color-brand-soft: var(--brand-soft);
   --color-brand-ink: var(--brand-ink);
   --color-focus: var(--focus);
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* skala bobot DESIGN.md berhenti di 590; semibold/bold dipetakan ke sana */
   --font-weight-medium: 510;
   --font-weight-semibold: 590;
@@ -49,52 +49,148 @@
 }
 
 @layer base {
-  html { -webkit-text-size-adjust: 100%; }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
   body {
     @apply bg-canvas text-ink-2 antialiased;
-    font-feature-settings: "cv01" on, "ss03" on;
+    font-feature-settings:
+      'cv01' on,
+      'ss03' on;
     letter-spacing: -0.01em;
   }
-  h1, h2, h3 { @apply text-ink; letter-spacing: -0.012em; }
-  ::selection { background: rgb(228 242 34 / 0.3); color: var(--ink); }
-  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  h1,
+  h2,
+  h3 {
+    @apply text-ink;
+    letter-spacing: -0.012em;
+  }
+  ::selection {
+    background: rgb(228 242 34 / 0.3);
+    color: var(--ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   /* elemen sr-only (absolute) di dalam tabel ber-scroll tidak boleh lolos dan melebarkan halaman */
-  .overflow-x-auto, .overflow-auto { position: relative; }
-  a[href], button:not(:disabled), summary, select, label[for], [role=button], [role=tab], [role=radio], [role=switch],
-  input[type=checkbox]:not(:disabled), input[type=radio]:not(:disabled) { cursor: pointer; }
-  button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
+  .overflow-x-auto,
+  .overflow-auto {
+    position: relative;
+  }
+  a[href],
+  button:not(:disabled),
+  summary,
+  select,
+  label[for],
+  [role='button'],
+  [role='tab'],
+  [role='radio'],
+  [role='switch'],
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled) {
+    cursor: pointer;
+  }
+  button:disabled,
+  input:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
   /* scrollbar disembunyikan di semua elemen (termasuk body); scroll dengan roda/sentuh/keyboard tetap jalan */
-  * { scrollbar-width: none; -ms-overflow-style: none; }
-  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-line bg-surface; }
-  .label { @apply mb-1 block text-sm font-medium text-ink; }
-  .hint { @apply text-xs font-normal text-ink-3; }
-  .input { @apply w-full rounded-md border border-white/10 bg-white/[0.02] px-3 py-1.5 text-sm text-ink placeholder:text-ink-3 transition focus:border-focus focus:outline-none; }
-  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition disabled:opacity-50 active:translate-y-px; }
-  .btn-primary { @apply bg-brand text-brand-ink hover:bg-brand-hover; }
-  .btn-secondary { @apply border border-line-2 bg-transparent text-ink-2 hover:border-ink-3 hover:bg-surface-2 hover:text-ink; }
-  .btn-danger { @apply border border-red-400/30 bg-transparent text-red-300 hover:bg-red-500/10; }
-  .btn-ghost { @apply text-ink-2 hover:bg-surface-2 hover:text-ink; }
-  .th { @apply px-3 py-2 text-left text-xs font-medium text-ink-3; }
-  .td { @apply px-3 py-2; }
-  .link { @apply text-ink-2 transition hover:text-ink; }
+  .card {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .label {
+    @apply mb-1 block text-sm font-medium text-ink;
+  }
+  .hint {
+    @apply text-xs font-normal text-ink-3;
+  }
+  .input {
+    @apply w-full rounded-md border border-white/10 bg-white/[0.02] px-3 py-1.5 text-sm text-ink placeholder:text-ink-3 transition focus:border-focus focus:outline-none;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition disabled:opacity-50 active:translate-y-px;
+  }
+  .btn-primary {
+    @apply bg-brand text-brand-ink hover:bg-brand-hover;
+  }
+  .btn-secondary {
+    @apply border border-line-2 bg-transparent text-ink-2 hover:border-ink-3 hover:bg-surface-2 hover:text-ink;
+  }
+  .btn-danger {
+    @apply border border-red-400/30 bg-transparent text-red-300 hover:bg-red-500/10;
+  }
+  .btn-ghost {
+    @apply text-ink-2 hover:bg-surface-2 hover:text-ink;
+  }
+  .th {
+    @apply px-3 py-2 text-left text-xs font-medium text-ink-3;
+  }
+  .td {
+    @apply px-3 py-2;
+  }
+  .link {
+    @apply text-ink-2 transition hover:text-ink;
+  }
   /* tautan aksi di dalam teks/tabel: netral bergaris bawah, bukan aksen */
-  .act { @apply cursor-pointer font-medium text-ink underline decoration-line-2 underline-offset-[3px] transition hover:decoration-ink; }
-  .chip { @apply inline-flex items-center rounded bg-white/5 px-1.5 py-px text-[11px] font-medium text-ink-2; }
-  .mono { @apply font-mono text-[0.92em] tracking-tight; }
+  .act {
+    @apply cursor-pointer font-medium text-ink underline decoration-line-2 underline-offset-[3px] transition hover:decoration-ink;
+  }
+  .chip {
+    @apply inline-flex items-center rounded bg-white/5 px-1.5 py-px text-[11px] font-medium text-ink-2;
+  }
+  .mono {
+    @apply font-mono text-[0.92em] tracking-tight;
+  }
 }
 
 /* Layar sentuh: target minimal 44px; input 16px agar iOS tidak zoom saat fokus */
 @media (pointer: coarse) {
-  .btn { min-height: 2.75rem; min-width: 2.75rem; }
-  .input { min-height: 2.75rem; font-size: 1rem; }
-  button, select, summary, [role=tab] { min-height: 2.75rem; }
-  td a:not(.btn), td button { display: inline-flex; align-items: center; min-height: 2.75rem; }
-  input[type=checkbox], input[type=radio] { width: 1.25rem; height: 1.25rem; }
+  .btn {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  .input {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+  button,
+  select,
+  summary,
+  [role='tab'] {
+    min-height: 2.75rem;
+  }
+  td a:not(.btn),
+  td button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
 }
