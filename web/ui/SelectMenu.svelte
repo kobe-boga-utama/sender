@@ -2,10 +2,11 @@
   // Dropdown pilih-satu bergaya sama dengan StatusFilter (Riwayat).
   // options: [{ value, label, hint?, dot? }] atau { divider: true } sebagai pemisah.
   // align="right" untuk dropdown di ujung kanan agar popover tidak keluar layar.
+  // id dipasang di tombol pemicu agar bisa dihubungkan dengan <label for>; icon = ikon di kiri teks.
   import { tick } from 'svelte'
   import Icon from './Icon.svelte'
 
-  let { options = [], value = '', label = 'Pilih', align = 'left', onchange } = $props()
+  let { options = [], value = '', label = 'Pilih', align = 'left', id, icon, onchange } = $props()
 
   let root, trigger
   let list = $state()
@@ -60,6 +61,7 @@
 <div class="relative" bind:this={root}>
   <button
     type="button"
+    {id}
     bind:this={trigger}
     onclick={() => (open ? close() : show())}
     onkeydown={onTriggerKey}
@@ -70,6 +72,7 @@
       ? 'bg-surface-2'
       : ''}"
   >
+    {#if icon}<span class="shrink-0 text-ink-3"><Icon name={icon} size={15} /></span>{/if}
     {#if value && current?.dot}<span class="size-2 shrink-0 rounded-full {current.dot}"></span>{/if}
     <span class="{value ? 'text-ink' : 'text-ink-3'} min-w-0 flex-1 truncate text-left">{current?.label ?? ''}</span>
     <span class="text-ink-3"><Icon name="updown" size={14} /></span>
@@ -84,7 +87,7 @@
       onkeydown={onListKey}
       class="absolute top-full {align === 'right'
         ? 'right-0'
-        : 'left-0'} z-30 mt-2 max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line-2 bg-surface-2 p-1.5 shadow-[0_4px_32px_rgb(8_9_10/0.6)]"
+        : 'left-0'} z-30 mt-2 max-h-80 w-64 min-w-full max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line-2 bg-surface-2 p-1.5 shadow-[0_4px_32px_rgb(8_9_10/0.6)]"
     >
       {#each options as o}
         {#if o.divider}

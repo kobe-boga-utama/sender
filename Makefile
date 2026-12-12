@@ -1,10 +1,16 @@
-.PHONY: ui build run dev test reset docker-build docker-up docker-down docker-logs docker-reset \
+.PHONY: ui build run dev dev-down dev-logs test reset docker-build docker-up docker-down docker-logs docker-reset \
         seed seed-clear docker-seed docker-seed-clear apikey apikey-list apikey-revoke docker-apikey docker-apikey-list docker-apikey-revoke
 ui:    ; cd web && npm install && npm run build
 build: ui ; go build -o bin/sender ./cmd/sender
 run:   build ; ./bin/sender
-# dev: WA mock, jeda 0 detik; UI hot-reload: (cd web && npm run dev) -> :5173
-dev:   ; WA_MIN_DELAY_SEC=0 WA_MAX_DELAY_SEC=0 go run ./cmd/sender
+
+# Dev di kontainer dengan hot reload, terpisah dari stack produksi (docker-compose.dev.yml, project sender-dev).
+#   UI http://localhost:5173 (Vite HMR), API http://localhost:8081; producer/worker dibangun ulang saat *.go berubah.
+#   Ctrl+C hanya berhenti mengikuti log; kontainer tetap jalan. Hentikan dengan `make dev-down`.
+DEV_COMPOSE = docker compose -f docker-compose.dev.yml
+dev:      ; $(DEV_COMPOSE) up -d --build && $(DEV_COMPOSE) logs -f --tail=30 producer worker ui
+dev-down: ; $(DEV_COMPOSE) down
+dev-logs: ; $(DEV_COMPOSE) logs -f --tail=100
 test:  ; go test ./cmd/... ./internal/... ./web   # bukan ./...: web/node_modules berisi paket Go
 
 # docker compose (butuh .env)

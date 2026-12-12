@@ -4,6 +4,7 @@
   import { api, ApiError } from './api.js'
   import { varsOf, fmtSize } from './format.js'
   import Icon from './Icon.svelte'
+  import SelectMenu from './SelectMenu.svelte'
   import BodyEditor from './BodyEditor.svelte'
   import MessagePreview from './MessagePreview.svelte'
   import Attachments from './Attachments.svelte'
@@ -40,6 +41,21 @@
   let waDefault = $state('')
   let waLimit = $state(0)
   let waUsed = $state({})
+  const sessionOptions = $derived([
+    { value: '', label: `Bawaan server (${waDefault})` },
+    ...waSessions
+      .filter((s) => s.name !== waDefault)
+      .map((s) => ({
+        value: s.name,
+        label: s.name + (s.status !== 'WORKING' ? ` (${s.status})` : ''),
+        hint: s.me || undefined,
+      })),
+  ])
+  const templateOptions = $derived([
+    { value: '', label: 'Tanpa template: tulis sendiri' },
+    ...(templates.length ? [{ divider: true }] : []),
+    ...templates.map((t) => ({ value: t.id, label: t.name + (t.description ? `: ${t.description}` : '') })),
+  ])
   const sessInfo = $derived(waSessions.find((s) => s.name === (waSession || waDefault)))
 
   onMount(async () => {
@@ -478,14 +494,13 @@
       {#if wa && waSessions.length > 0}
         <div class="mt-4">
           <label class="label" for="wa-session">Sesi WhatsApp pengirim</label>
-          <select id="wa-session" class="input" bind:value={waSession}>
-            <option value="">Bawaan server ({waDefault})</option>
-            {#each waSessions.filter((s) => s.name !== waDefault) as s}
-              <option value={s.name}>
-                {s.name}{s.me ? ` · ${s.me}` : ''}{s.status !== 'WORKING' ? ` (${s.status})` : ''}
-              </option>
-            {/each}
-          </select>
+          <SelectMenu
+            id="wa-session"
+            label="Sesi WhatsApp pengirim"
+            options={sessionOptions}
+            value={waSession}
+            onchange={(v) => (waSession = v)}
+          />
           {#if sessInfo && sessInfo.status !== 'WORKING'}
             <p class="mt-1.5 text-xs text-amber-300">
               Sesi {sessInfo.name} berstatus {sessInfo.status}; pesan menunggu di antrean sampai sesi WORKING.
@@ -509,20 +524,13 @@
         </h2>
         <div class="flex flex-wrap gap-2">
           <div class="relative w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1">
-            <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3">
-              <Icon name="file" size={15} />
-            </span>
-            <select
-              class="input appearance-none pl-9"
+            <SelectMenu
+              label="Template"
+              icon="file"
+              options={templateOptions}
               value={templateId}
-              onchange={(e) => useTemplate(e.currentTarget.value)}
-              aria-label="Template"
-            >
-              <option value="">Tanpa template: tulis sendiri</option>
-              {#each templates as t (t.id)}<option value={t.id}>
-                  {t.name}{t.description ? `: ${t.description}` : ''}
-                </option>{/each}
-            </select>
+              onchange={(v) => useTemplate(v)}
+            />
           </div>
           <button
             type="button"
@@ -616,9 +624,17 @@
               </button>
             {/each}
             {#if cTags.length > 1}
-              <select class="input ml-1 w-auto py-1 text-xs" bind:value={cMatch} aria-label="Mode tag">
-                <option value="any">salah satu tag</option><option value="all"> semua tag </option>
-              </select>
+              <div class="ml-1">
+                <SelectMenu
+                  label="Mode tag"
+                  options={[
+                    { value: 'any', label: 'salah satu tag' },
+                    { value: 'all', label: 'semua tag' },
+                  ]}
+                  value={cMatch}
+                  onchange={(v) => (cMatch = v)}
+                />
+              </div>
             {/if}
           </div>
           {#if cIds.length}
