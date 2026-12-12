@@ -56,6 +56,10 @@ func (w *Worker) Run(ctx context.Context) {
 	start(func() { w.purgeLoop(ctx) })
 	start(func() { w.retentionLoop(ctx) })
 	start(func() { w.groupSyncLoop(ctx) })
+	cb := newCallbackClient(w.cfg.CallbackTimeout, w.cfg.CallbackBlockPrivate)
+	for i := 0; i < max(1, w.cfg.CallbackWorkers); i++ {
+		start(func() { w.callbackLoop(ctx, cb) })
+	}
 	wg.Wait()
 }
 
@@ -206,6 +210,15 @@ func (w *Worker) process(ctx context.Context, s provider.Sender, d *store.Delive
 	var se *provider.SendError
 	perm := errors.As(err, &se) && se.Permanent
 	w.st.AddEvent(ctx, d.ID, "error", err.Error())
+	if perm && se.Bounce {
+		// alamat ditolak server penerima (mis. 550 5.1.1): hard bounce, alamat otomatis opt-out
+		if err := w.st.MarkBounced(ctx, d, err.Error()); err != nil {
+			log.Error("gagal mencatat bounce", "err", err)
+		}
+		w.st.Audit(ctx, "system", "system", "optout.bounce", validate.Mask(d.Address), map[string]string{"delivery_id": d.ID, "error": err.Error()}, "")
+		log.Warn("hard bounce, alamat di-opt-out", "err", err)
+		return
+	}
 	if perm || d.AttemptCount >= w.cfg.MaxAttempts {
 		_ = w.st.MarkFailed(ctx, d, err.Error())
 		log.Warn("gagal", "permanent", perm, "err", err)
@@ -273,6 +286,13 @@ func (w *Worker) purgeLoop(ctx context.Context) {
 				w.log.Error("purge", "err", err)
 			}
 			last = time.Now()
+		}
+		if w.cfg.AuditTTL > 0 {
+			if n, err := w.st.PurgeAudit(ctx, time.Now().Add(-w.cfg.AuditTTL)); err != nil {
+				w.log.Error("purge audit", "err", err)
+			} else if n > 0 {
+				w.log.Info("audit log lama dihapus", "n", n)
+			}
 		}
 		// lampiran yang diunggah tapi tidak pernah dipakai broadcast
 		if n, err := w.st.PurgeFiles(ctx, w.cfg.FileTTL); err != nil {

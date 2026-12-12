@@ -16,6 +16,12 @@ import (
 
 func testServer(t *testing.T) (*httptest.Server, *store.Store, string) {
 	t.Helper()
+	return testServerWith(t, nil)
+}
+
+// testServerWith: seperti testServer, dengan konfigurasi yang bisa diubah sebelum server dibuat.
+func testServerWith(t *testing.T, mut func(*config.Config)) (*httptest.Server, *store.Store, string) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +32,9 @@ func testServer(t *testing.T) (*httptest.Server, *store.Store, string) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{MaxRecipient: 100, APIRateLimit: 1000, CountryCode: "62", WahaSession: "default"}
+	if mut != nil {
+		mut(&cfg)
+	}
 	srv := httptest.NewServer(New(cfg, st, nil, nil, nil, nil, slog.New(slog.DiscardHandler)).Handler())
 	t.Cleanup(srv.Close)
 	return srv, st, key

@@ -5,7 +5,8 @@
 
 Layanan broadcast notifikasi **WhatsApp** (via [WAHA](https://waha.devlike.pro/)) dan **Email** (SMTP) dengan API,
 antrean, retry, opt-out, template, lampiran file, dan dashboard web.
-Implementasi PRD (MVP, FR-01…FR-12 + opt-out, cancel, retry dari fase 2).
+Implementasi PRD (MVP, FR-01…FR-12) plus fase 2: opt-out, cancel, retry, `callback_url`, bounce email,
+kontak/tag/impor CSV, dan audit log.
 
 **Stack:** Go 1.27 (`net/http`, tanpa framework) · SQLite (WAL, migrasi berversi) · UI Svelte 5 + Tailwind 4 (Vite),
 di-embed ke binary · nginx + WAHA (GOWS) lewat Docker Compose.
@@ -31,7 +32,7 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 ```
 
 - **producer** — REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
-- **worker** — mengambil delivery dari antrean, mengirim WA (jeda acak `WA_MIN_DELAY_SEC`–`WA_MAX_DELAY_SEC`,
+- **worker** — mengirim callback status ke `callback_url` klien; mengambil delivery dari antrean, mengirim WA (jeda acak `WA_MIN_DELAY_SEC`–`WA_MAX_DELAY_SEC`,
   batas harian per sesi) dan email (`EMAIL_RATE_PER_SEC`, `EMAIL_WORKERS`), retry dengan backoff
   (`MAX_ATTEMPTS`), worker retensi, serta sync grup WA per sesi ke SQLite (`WA_GROUP_SYNC_MIN`).
 - Satu binary `sender`, mode: `sender` (= `all`, producer + worker), `sender producer`, `sender worker`
@@ -42,10 +43,10 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 | Path | Isi |
 |---|---|
 | `cmd/sender/` | entrypoint & CLI (`all`/`producer`/`worker`, `apikey`, `seed`, `reset`) |
-| `internal/api/` | HTTP handler: messages, templates, files, uploads, grup WA, UI, webhook |
-| `internal/worker/` | pemrosesan antrean, retry, retensi, sync grup WA |
-| `internal/provider/` | WAHA (pesan, sesi, grup), mock WA, SMTP, lampiran, token/URL bertanda tangan |
-| `internal/store/` | akses SQLite, migrasi (`migrations/NNNN_*.sql`), enkripsi API key, seed |
+| `internal/api/` | HTTP handler: messages, templates, files, uploads, grup WA, kontak, opt-out, callback, audit, UI, webhook |
+| `internal/worker/` | pemrosesan antrean, retry, retensi, sync grup WA, pengirim callback |
+| `internal/provider/` | WAHA (pesan, sesi, grup), mock WA, SMTP, parser DSN bounce, lampiran, token/URL bertanda tangan |
+| `internal/store/` | akses SQLite, migrasi (`migrations/NNNN_*.sql`), enkripsi API key, kontak, audit, seed |
 | `internal/validate/` | validasi & normalisasi nomor/email/id grup/mention, render isi |
 | `internal/config/` | konfigurasi dari environment |
 | `web/` | UI Svelte (`ui/`), `public/openapi.json`, halaman `/docs/` (Scalar) |
@@ -148,6 +149,11 @@ Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing
 | `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
 | `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
 | `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
+| `CALLBACK_SECRET` | – | HMAC SHA-256 untuk header `X-Sender-Signature` callback |
+| `CALLBACK_MAX_ATTEMPTS` / `CALLBACK_TIMEOUT_SEC` / `CALLBACK_WORKERS` | `8` / `10` / `2` | retry, batas waktu, dan paralelisme callback |
+| `CALLBACK_BLOCK_PRIVATE` | `false` | `true` = tolak callback ke IP loopback/privat/link-local (anti-SSRF) |
+| `AUDIT_TTL_DAYS` | `90` | umur audit log (`0` = selamanya) |
+| `BOUNCE_WEBHOOK_SECRET` | – | token webhook bounce; kosong = `/webhooks/bounce` nonaktif |
 
 ## API
 
@@ -173,7 +179,12 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: ord
 | `POST /api/v1/files`, `GET /api/v1/files/limits`, `GET\|DELETE /api/v1/files/{id}`, `GET /api/v1/files/{id}/content` | lampiran |
 | `POST /api/v1/uploads`, `GET\|PATCH\|DELETE /api/v1/uploads/{id}` | unggahan bertahap (resumable) |
 | `GET /api/v1/wa/groups[/{id}]`, `POST /api/v1/wa/groups/sync` | grup WA dari cache & sync manual (lihat di bawah) |
+| `GET /api/v1/messages/{id}/callbacks`, `POST …/callbacks/retry` | riwayat & kirim ulang callback (lihat di bawah) |
+| `GET\|POST /api/v1/contacts`, `GET\|PUT\|DELETE /api/v1/contacts/{id}` | kontak |
+| `GET /api/v1/contacts/tags`, `POST /api/v1/contacts/bulk`, `POST …/import`, `GET …/export` | tag, aksi massal, impor/ekspor CSV |
+| `GET\|POST /api/v1/optouts`, `DELETE /api/v1/optouts/{channel}/{address}` | daftar opt-out, blokir & izinkan lagi |
 | `POST /webhooks/waha` | webhook WAHA (HMAC SHA-512, header `X-Webhook-Hmac`) |
+| `POST /webhooks/bounce` | laporan bounce email (token `BOUNCE_WEBHOOK_SECRET`) |
 | `GET\|POST /unsubscribe?t=…` | opt-out penerima |
 | `GET /healthz` | health check |
 
@@ -296,6 +307,67 @@ done
 | `FILES_DIR` | `<folder db>/files` | lokasi isi file |
 | `FILE_BASE_URL` | `PUBLIC_URL` | URL producer yang dijangkau WAHA (docker: `http://producer:8080`) |
 
+### Kontak, tag & impor CSV
+Buku kontak (menu **Kontak**) menyimpan nama, nomor, email, variabel (`vars`), dan tag. Nomor/email unik per kontak.
+Broadcast ke kontak lewat field `contacts` (bisa digabung dengan `recipients`, tanpa duplikat; total tetap dibatasi
+`MAX_RECIPIENTS`). Nama, nomor, email, dan variabel kontak dipakai untuk render; alamat yang opt-out dilewati;
+`contact_id` tercatat di delivery.
+
+```bash
+curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
+  "channels":["wa","email"], "subject":"Promo {{nama}}", "body":"Halo {{nama}}, kode {{kode}}.",
+  "contacts":{"tags":["pelanggan","vip"], "match":"all"}}'      # match: any (bawaan) | all; atau "ids":[…]
+
+# impor CSV: header wajib; nama/nomor/email/tags dikenali, kolom lain jadi variabel. Pemisah , atau ;
+curl -X POST "$BASE/api/v1/contacts/import?tags=promo-des" -H "X-Api-Key: $KEY" -H 'Content-Type: text/csv' \
+  --data-binary $'nama,nomor,email,tags,kode\nBudi,0812345678,budi@contoh.id,pelanggan|vip,A1\n'
+```
+
+Impor memperbarui kontak yang sudah ada (cocok nomor lalu email): field yang diisi menimpa, variabel digabung, tag
+ditambah. Baris tidak valid dilewati dan dilaporkan per baris (`?dry_run=true` = periksa saja). Ekspor
+`GET /api/v1/contacts/export?tag=…` menghasilkan CSV yang bisa diimpor ulang.
+
+Tanpa menyimpan kontak, form **Buat broadcast** juga bisa langsung mengimpor CSV penerima (tombol **Impor CSV** atau
+seret file ke kotak penerima). File dibaca di browser: header `nama`/`nomor`/`email` (juga `grup`, `mention`) dikenali,
+kolom lain menjadi variabel, lalu barisnya dimasukkan ke kotak penerima untuk diperiksa dan diedit sebelum dikirim.
+
+### Callback status (`callback_url`)
+Isi `callback_url` (http/https) di `POST /api/v1/messages`; worker mengirim `POST` JSON setiap status berubah:
+`delivery.sent|delivered|read|failed|skipped|bounced` dan status akhir broadcast `message.completed|partial|cancelled`
+(dengan `counts`). Header: `X-Sender-Event`, `X-Sender-Callback-Id` (unik, untuk dedupe), `X-Sender-Timestamp`, dan bila
+`CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`.
+
+Balasan 2xx = sukses; selain itu di-retry (10 dtk, 20 dtk, … maks 1 jam) sampai `CALLBACK_MAX_ATTEMPTS`, `410` langsung
+berhenti, redirect tidak diikuti. Urutan event tidak dijamin — pakai `timestamp`/`status`. Riwayat per broadcast di
+`GET /api/v1/messages/{id}/callbacks` dan di halaman detail broadcast (tombol kirim ulang yang gagal).
+Callback dikirim dari worker: bila API key dipakai pihak yang tidak dipercaya, set `CALLBACK_BLOCK_PRIVATE=true`.
+
+```python
+# verifikasi di sisi klien
+sig = "sha256=" + hmac.new(SECRET, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(sig, request.headers["X-Sender-Signature"])
+```
+
+### Bounce email
+- **Langsung saat kirim:** server penerima menolak alamat di `RCPT TO` (550/551/553 atau status `5.1.x`, bukan
+  kebijakan/spam `5.7.x`) → delivery `failed` dengan `bounce: hard`.
+- **Asinkron (DSN):** `POST /webhooks/bounce` dengan header `X-Webhook-Token: $BOUNCE_WEBHOOK_SECRET` (atau `?token=`).
+  Body JSON `{"email","type":"hard|soft","reason","message_id"}` (atau array), atau email bounce mentah
+  (`multipart/report`), mis. dari mailbox Return-Path lewat pipe:
+  `curl -s -H "X-Webhook-Token: $T" -H 'Content-Type: message/rfc822' --data-binary @- http://producer:8080/webhooks/bounce`.
+  Delivery dicocokkan lewat Message-ID, atau email terbaru ke alamat itu dalam 30 hari. Di docker `/webhooks/` diblokir
+  nginx, jadi panggil producer dari jaringan internal.
+
+Hard bounce: alamat otomatis masuk opt-out (`reason: bounce`), antrean ke alamat itu dilewati, dan callback
+`delivery.bounced` dikirim. Soft bounce hanya dicatat. Daftar & hapus opt-out: menu **Kontak → Opt-out** atau
+`/api/v1/optouts` (alasan: `unsubscribe`, `stop`, `bounce`, `manual`).
+
+### Audit log
+Menu **Audit** (khusus operator UI, `GET /api/ui/audit`) mencatat siapa melakukan apa: login (berhasil/gagal), buat/
+batal/retry broadcast, template, API key (buat/cabut/salin), kontak & impor, opt-out (manual, unsubscribe, STOP,
+bounce), pengaturan, sesi WAHA, tes kirim, dan sync grup — beserta sumber (UI/API/publik/sistem), target, detail, dan
+IP (`X-Real-IP` hanya dipercaya dari proxy lokal/privat). Disimpan `AUDIT_TTL_DAYS` hari (default 90).
+
 ### Riwayat & retensi
 `GET /api/v1/messages` mengembalikan 25 broadcast per halaman (`limit` maks 200, `offset`), dengan filter:
 
@@ -319,19 +391,18 @@ Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_
 |---|---|
 | **Layanan** | dashboard statistik, status antrean, card Email (tes kirim) & WhatsApp (card per sesi: QR, tes kirim, batas harian, jumlah grup & komunitas) |
 | **Riwayat** | daftar broadcast + filter, detail per delivery, cancel/retry |
+| **Kontak** | buku kontak + filter tag, impor/ekspor CSV, aksi massal, kirim ke tag; tab **Opt-out** |
+| **Audit** | audit log dengan filter aksi/sumber dan pencarian |
 | **Grup WA** | komunitas & grup per sesi (card terpisah) dari cache, sync manual, anggota, pilih anggota untuk mention lalu kirim; komunitas dikirimi lewat grup pengumumannya |
 | **Template** | kelola template WA & email |
 | **API Key** | buat, salin, cabut API key |
 | **API Docs** | `/docs/` (Scalar) |
-| **Buat broadcast** | form broadcast: penerima (nomor/email/grup, mention), template, preview, lampiran |
+| **Buat broadcast** | form broadcast: penerima (nomor/email/grup, mention, dari tag kontak, impor CSV), template, preview, lampiran |
 
 ## Database
 
 Skema ada di `internal/store/migrations/NNNN_*.sql` dan dijalankan otomatis saat start. Perubahan skema = tambah file
 baru (jangan ubah file lama); versi yang sudah diterapkan tercatat di tabel `schema_migrations`.
-
-## Belum dicakup
-Kontak/tag/CSV, `callback_url`, bounce, audit log (fase 2–3).
 
 ## Kontribusi
 

@@ -21,6 +21,7 @@ func (s *Store) ClearSeed(ctx context.Context) (int, error) {
 	sub := `(SELECT id FROM messages WHERE source=?)`
 	for _, q := range []string{
 		`DELETE FROM delivery_events WHERE delivery_id IN (SELECT id FROM deliveries WHERE message_id IN ` + sub + `)`,
+		`DELETE FROM callbacks WHERE message_id IN ` + sub,
 		`DELETE FROM deliveries WHERE message_id IN ` + sub,
 	} {
 		if _, err := tx.ExecContext(ctx, q, SeedSource); err != nil {

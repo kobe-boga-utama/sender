@@ -24,6 +24,8 @@ type recipient struct {
 	Group    string            `json:"group"`    // WA: id grup (120363…@g.us), pengganti phone
 	Mentions []string          `json:"mentions"` // WA: nomor/JID yang di-mention, atau "all" (semua anggota grup)
 	Vars     map[string]string `json:"vars"`
+
+	contactID string // diisi bila penerima berasal dari buku kontak
 }
 
 type createReq struct {
@@ -36,7 +38,9 @@ type createReq struct {
 	WABody      string      `json:"wa_body"`    // opsional: isi khusus WhatsApp
 	WASession   string      `json:"wa_session"` // opsional: sesi WAHA pengirim; kosong = sesi bawaan
 	ScheduledAt *string     `json:"scheduled_at"`
-	Attachments []string    `json:"attachments"` // id file dari POST /api/v1/files
+	Attachments []string    `json:"attachments"`  // id file dari POST /api/v1/files
+	Contacts    *contactSel `json:"contacts"`     // opsional: penerima dari buku kontak (tags / ids)
+	CallbackURL string      `json:"callback_url"` // opsional: POST status delivery/broadcast ke URL ini
 }
 
 type fieldErr struct {
@@ -79,6 +83,19 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	var errs []fieldErr
 	bad := func(i int, f, m string) { errs = append(errs, fieldErr{i, f, m}) }
+
+	// penerima dari buku kontak ditambahkan setelah penerima eksplisit (index error melanjutkan urutan)
+	fromContacts, cerrs := s.contactRecipients(r.Context(), req.Contacts)
+	errs = append(errs, cerrs...)
+	req.Recipients = append(req.Recipients, fromContacts...)
+	if len(req.Recipients) > s.cfg.MaxRecipient {
+		writeErr(w, 413, "penerima (termasuk dari kontak) melebihi batas per request", map[string]int{"max": s.cfg.MaxRecipient, "total": len(req.Recipients)})
+		return
+	}
+	callbackURL, e := checkCallbackURL(req.CallbackURL)
+	if e != "" {
+		bad(-1, "callback_url", e)
+	}
 
 	chSet := map[string]bool{}
 	for _, ch := range req.Channels {
@@ -168,7 +185,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 			if len(mentions) > 0 {
 				rd.Body = validate.ApplyMentions(rd.Body, mentions)
 			}
-			d := store.Delivery{ID: store.NewID(), MessageID: msgID, Name: name, Channel: ch, Address: addr, Session: sess, Mentions: mentions,
+			d := store.Delivery{ID: store.NewID(), MessageID: msgID, Name: name, Channel: ch, Address: addr, Session: sess, Mentions: mentions, ContactID: rc.contactID,
 				Subject: rd.Subject, Format: rd.Format, RenderedBody: rd.Body, Status: "queued", NextAttemptAt: next, CreatedAt: now}
 			switch {
 			case addr == "":
@@ -194,7 +211,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 
 	m := &store.Message{ID: msgID, Source: c.source, CreatedBy: c.name, Channels: req.Channels, TemplateID: tplID,
 		Subject: content.Subject, Body: content.Body, WABody: content.WABody, Format: content.Format, Status: status, CreatedAt: now,
-		RequestHash: hash, IdemKey: idem, Attachments: files}
+		RequestHash: hash, IdemKey: idem, Attachments: files, CallbackURL: callbackURL}
 	if !sched.IsZero() {
 		m.ScheduledAt = store.TS(sched)
 	}
@@ -215,6 +232,8 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 	if counts["wa"]+counts["email"] == 0 {
 		status = "completed" // semua penerima dilewati
 	}
+	s.audit(r, c, "message.create", msgID, map[string]any{"channels": req.Channels, "recipients": len(req.Recipients),
+		"from_contacts": len(fromContacts), "deliveries": counts, "scheduled_at": m.ScheduledAt, "template_id": tplID, "callback": callbackURL != ""})
 	writeJSON(w, 202, map[string]any{"message_id": msgID, "status": status, "deliveries": counts})
 }
 
@@ -361,7 +380,7 @@ func (s *Server) listDeliveries(w http.ResponseWriter, r *http.Request, _ caller
 	writeJSON(w, 200, map[string]any{"items": items, "total": total})
 }
 
-func (s *Server) cancelMessage(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) cancelMessage(w http.ResponseWriter, r *http.Request, c caller) {
 	id := r.PathValue("id")
 	if _, err := s.st.GetMessage(r.Context(), id); err != nil {
 		writeErr(w, 404, "tidak ditemukan", nil)
@@ -372,25 +391,29 @@ func (s *Server) cancelMessage(w http.ResponseWriter, r *http.Request, _ caller)
 		writeErr(w, 500, "gagal membatalkan", nil)
 		return
 	}
+	s.audit(r, c, "message.cancel", id, map[string]int64{"cancelled": n})
 	writeJSON(w, 200, map[string]any{"cancelled": n})
 }
 
-func (s *Server) retryDelivery(w http.ResponseWriter, r *http.Request, _ caller) {
-	if _, err := s.st.RetryDelivery(r.Context(), r.PathValue("id")); errors.Is(err, store.ErrNotFound) {
+func (s *Server) retryDelivery(w http.ResponseWriter, r *http.Request, c caller) {
+	mid, err := s.st.RetryDelivery(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "delivery tidak ditemukan atau bukan berstatus failed", nil)
 		return
 	} else if err != nil {
 		writeErr(w, 500, "gagal mengantre ulang", nil)
 		return
 	}
+	s.audit(r, c, "delivery.retry", r.PathValue("id"), map[string]string{"message_id": mid})
 	writeJSON(w, 200, map[string]bool{"queued": true})
 }
 
-func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, _ caller) {
+func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, c caller) {
 	n, err := s.st.RetryFailed(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, 500, "gagal mengantre ulang", nil)
 		return
 	}
+	s.audit(r, c, "message.retry_failed", r.PathValue("id"), map[string]int64{"queued": n})
 	writeJSON(w, 200, map[string]any{"queued": n})
 }

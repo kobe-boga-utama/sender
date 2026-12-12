@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Sender — Broadcast Notification API",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "API broadcast notifikasi ke kanal WhatsApp (WAHA) dan Email (SMTP).\n\nAlur: `POST /api/v1/messages` menerima broadcast dan langsung membalas `202` — pengiriman dilakukan asinkron oleh worker (antrean outbox, retry dengan backoff eksponensial, maks 5 percobaan). Pantau progres lewat `GET /api/v1/messages/{id}` dan `/deliveries`.\n\n**Autentikasi**: header `X-Api-Key`. Key dibuat dengan `sender apikey <nama>` (key pertama dicetak di log saat start).\n\n**Rate limit**: per API key (default 200 request/detik, `API_RATE_LIMIT`); jika terlampaui → `429` dengan header `Retry-After`.\n\n**Template**: `subject` dan `body` mendukung `{{variabel}}`. Variabel bawaan `{{nama}}` / `{{name}}` = `recipients[].name`; variabel lain dari `recipients[].vars`. Pada email `format: html`, nilai variabel di-escape.\n\n**Nomor WA**: dinormalisasi ke E.164 tanpa `+` — `08…` → `628…`, `+62…`/`0062…` → `62…`.\n\nSemua timestamp UTC ISO-8601 (`2006-01-02T15:04:05.000Z`); semua id berupa UUID v4."
   },
   "servers": [
@@ -44,6 +44,18 @@
     {
       "name": "WhatsApp",
       "description": "Grup WhatsApp per sesi (cache) untuk kirim ke grup dan mention."
+    },
+    {
+      "name": "Callbacks",
+      "description": "Notifikasi status ke `callback_url` milik klien.\n\nIsi `callback_url` saat `POST /api/v1/messages`; worker lalu mengirim `POST` JSON untuk setiap perubahan status delivery (`delivery.sent`, `delivery.delivered`, `delivery.read`, `delivery.failed`, `delivery.skipped`, `delivery.bounced`) dan status akhir broadcast (`message.completed`, `message.partial`, `message.cancelled`).\n\nHeader: `X-Sender-Event`, `X-Sender-Callback-Id` (unik per event, untuk dedupe), `X-Sender-Timestamp` (unix detik), dan bila `CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + \".\" + body)>`.\n\nBalasan 2xx = sukses. Selain itu dicoba ulang dengan backoff (10 dtk, 20 dtk, … maks 1 jam) hingga `CALLBACK_MAX_ATTEMPTS` (default 8); `410 Gone` langsung menghentikan. Redirect tidak diikuti. Urutan event tidak dijamin: pakai `timestamp` dan `status`."
+    },
+    {
+      "name": "Contacts",
+      "description": "Buku kontak dengan tag. Kirim broadcast ke tag lewat field `contacts` di `POST /api/v1/messages`."
+    },
+    {
+      "name": "Opt-out",
+      "description": "Alamat yang tidak dikirimi lagi: link unsubscribe, balasan STOP di WhatsApp, hard bounce email, atau manual."
     }
   ],
   "paths": {
@@ -1802,6 +1814,905 @@
           }
         }
       }
+    },
+    "/api/v1/messages/{id}/callbacks": {
+      "get": {
+        "tags": [
+          "Callbacks"
+        ],
+        "operationId": "listCallbacks",
+        "summary": "Riwayat callback broadcast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "done",
+                "failed"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "callback_url": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Callback"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/callbacks/retry": {
+      "post": {
+        "tags": [
+          "Callbacks"
+        ],
+        "operationId": "retryCallbacks",
+        "summary": "Kirim ulang callback yang gagal",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MessageId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/contacts": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "listContacts",
+        "summary": "Daftar kontak",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cari nama, nomor, email."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Satu/lebih tag, dipisah koma.",
+            "example": "pelanggan,vip"
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "any",
+                "all"
+              ],
+              "default": "any"
+            }
+          },
+          {
+            "name": "untagged",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Hanya kontak tanpa tag."
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Contact"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "createContact",
+        "summary": "Tambah kontak",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dibuat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Nomor/email sudah dipakai kontak lain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contacts/{id}": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "getContact",
+        "summary": "Detail kontak",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "updateContact",
+        "summary": "Ubah kontak",
+        "description": "Mengganti seluruh isi, termasuk tag.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validasi gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Nomor/email sudah dipakai kontak lain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "deleteContact",
+        "summary": "Hapus kontak",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContactId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dihapus"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/contacts/tags": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "contactTags",
+        "summary": "Semua tag beserta jumlah kontak",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tag": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "contacts": {
+                      "type": "integer",
+                      "description": "Jumlah semua kontak."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/contacts/bulk": {
+      "post": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "bulkContacts",
+        "summary": "Aksi massal: hapus, tambah tag, lepas tag",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids",
+                  "action"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 10000
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "delete",
+                      "tag",
+                      "untag"
+                    ]
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "affected": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/contacts/import": {
+      "post": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "importContacts",
+        "summary": "Impor kontak dari CSV",
+        "description": "Baris pertama = header. Kolom dikenali (huruf besar/kecil bebas): `name`/`nama`, `phone`/`nomor`/`wa`, `email`, `tags` (dipisah `|`, `;`, atau `,`). Kolom lain menjadi variabel (`{{kolom}}`). Pemisah `,` atau `;` (ditebak dari header). UTF-8, BOM Excel boleh. Maks 50.000 baris / 20 MB.\n\nKontak yang sudah ada (nomor lalu email sama) diperbarui: nama/nomor/email yang diisi menimpa, variabel digabung, tag ditambah. Baris tidak valid dilewati dan dilaporkan di `errors`.",
+        "parameters": [
+          {
+            "name": "tags",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Tag tambahan untuk semua baris, dipisah koma."
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Hanya validasi, tidak menyimpan."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "nama,nomor,email,tags,order\nBudi,081234567890,budi@contoh.id,pelanggan|vip,INV-001\n"
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "CSV tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/contacts/export": {
+      "get": {
+        "tags": [
+          "Contacts"
+        ],
+        "operationId": "exportContacts",
+        "summary": "Ekspor kontak (CSV)",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cari nama, nomor, email."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Satu/lebih tag, dipisah koma.",
+            "example": "pelanggan,vip"
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "any",
+                "all"
+              ],
+              "default": "any"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV: name,phone,email,tags,<variabel…>",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/optouts": {
+      "get": {
+        "tags": [
+          "Opt-out"
+        ],
+        "operationId": "listOptOuts",
+        "summary": "Daftar opt-out",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unsubscribe",
+                "stop",
+                "bounce",
+                "manual"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OptOut"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Opt-out"
+        ],
+        "operationId": "addOptOut",
+        "summary": "Blokir alamat (manual)",
+        "description": "Antrean yang belum terkirim ke alamat ini langsung dilewati.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "channel",
+                  "address"
+                ],
+                "properties": {
+                  "channel": {
+                    "$ref": "#/components/schemas/Channel"
+                  },
+                  "address": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ditambahkan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "channel": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Alamat tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/optouts/{channel}/{address}": {
+      "delete": {
+        "tags": [
+          "Opt-out"
+        ],
+        "operationId": "removeOptOut",
+        "summary": "Izinkan alamat dikirimi lagi",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Channel"
+            }
+          },
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dihapus"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/webhooks/bounce": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "bounceWebhook",
+        "summary": "Laporan bounce email",
+        "description": "Aktif bila `BOUNCE_WEBHOOK_SECRET` diisi (selain itu 404); token dikirim di header `X-Webhook-Token` atau `?token=`. Di docker, `/webhooks/` diblokir nginx: panggil langsung ke producer dari jaringan internal (mis. skrip pipe di server mail).\n\nBody: JSON (satu objek, array, atau `{\"bounces\":[…]}`) atau email bounce mentah (DSN `multipart/report; report-type=delivery-status`). Hard bounce: delivery menjadi `failed` (`bounce: hard`), event `delivery.bounced`, dan alamat masuk opt-out (`reason: bounce`). Soft bounce hanya dicatat. Delivery dicocokkan lewat Message-ID, atau delivery email terbaru ke alamat itu dalam 30 hari.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Webhook-Token",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BounceReport"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/BounceReport"
+                    }
+                  }
+                ]
+              }
+            },
+            "message/rfc822": {
+              "schema": {
+                "type": "string"
+              },
+              "description": "Email DSN mentah."
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "processed": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "delivery_id": {
+                            "type": "string"
+                          },
+                          "message_id": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "suppressed": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body bukan JSON/DSN yang valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token salah",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook nonaktif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1864,6 +2775,14 @@
         }
       },
       "FileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ContactId": {
         "name": "id",
         "in": "path",
         "required": true,
@@ -2005,8 +2924,7 @@
       "CreateMessageRequest": {
         "type": "object",
         "required": [
-          "channels",
-          "recipients"
+          "channels"
         ],
         "properties": {
           "channels": {
@@ -2054,11 +2972,12 @@
           },
           "recipients": {
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 10000,
             "items": {
               "$ref": "#/components/schemas/Recipient"
-            }
+            },
+            "description": "Penerima eksplisit. Boleh kosong bila memakai `contacts`. Total (termasuk dari kontak) maks `MAX_RECIPIENTS`."
           },
           "attachments": {
             "type": "array",
@@ -2069,6 +2988,16 @@
             "example": [
               "01JF3Z8Q0K6W2N4V7R9T1B5C8D"
             ]
+          },
+          "callback_url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "description": "Opsional: URL http(s) yang menerima POST status delivery & broadcast (lihat tag Callbacks).",
+            "example": "https://crm.contoh.id/hooks/sender"
+          },
+          "contacts": {
+            "$ref": "#/components/schemas/ContactSelector"
           }
         },
         "description": "Isi pesan berasal dari `template_id`, dari `subject`/`body`/`format`/`wa_body`, atau gabungan keduanya: field yang diisi menimpa isi template."
@@ -2185,6 +3114,10 @@
             "items": {
               "$ref": "#/components/schemas/File"
             }
+          },
+          "callback_url": {
+            "type": "string",
+            "description": "callback_url broadcast, bila ada."
           }
         }
       },
@@ -2245,6 +3178,22 @@
               "type": "string"
             },
             "description": "WA: JID yang di-mention."
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Kontak asal penerima (bila dari buku kontak)."
+          },
+          "bounce": {
+            "type": "string",
+            "enum": [
+              "hard",
+              "soft"
+            ],
+            "description": "Email: hard = alamat ditolak permanen (otomatis opt-out); soft = gagal sementara."
+          },
+          "bounced_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -2746,6 +3695,339 @@
           },
           "count": {
             "type": "integer"
+          }
+        }
+      },
+      "ContactSelector": {
+        "type": "object",
+        "description": "Penerima dari buku kontak: kontak bertag (`tags` + `match`) digabung dengan `ids`, tanpa duplikat. Nama, nomor, email, dan `vars` kontak dipakai untuk render. Kontak opt-out dilewati.",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "pelanggan"
+            ]
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "any",
+              "all"
+            ],
+            "default": "any",
+            "description": "any = punya salah satu tag; all = punya semua tag."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10000
+          }
+        }
+      },
+      "Contact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string",
+            "description": "E.164 tanpa `+`; kosong bila tidak ada."
+          },
+          "email": {
+            "type": "string"
+          },
+          "vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Variabel template per kontak."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "opt_out": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Kanal → alasan, bila alamat kontak opt-out.",
+            "example": {
+              "email": "bounce"
+            }
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ContactInput": {
+        "type": "object",
+        "description": "Minimal satu dari `phone` / `email`. Nomor lokal `08…` dinormalkan; email huruf kecil. Tag: huruf kecil, maks 40 karakter, maks 30 per kontak.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "phone": {
+            "type": "string",
+            "example": "081234567890"
+          },
+          "email": {
+            "type": "string"
+          },
+          "vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "kota": "Bandung"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "pelanggan",
+              "vip"
+            ]
+          }
+        }
+      },
+      "ImportResult": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "valid": {
+            "type": "integer",
+            "description": "dry_run saja."
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "OptOut": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "address": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unsubscribe",
+              "stop",
+              "bounce",
+              "manual"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Callback": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "delivery_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string",
+            "example": "delivery.read"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/CallbackPayload"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "done",
+              "failed"
+            ]
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "response_code": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CallbackPayload": {
+        "type": "object",
+        "description": "Body yang dikirim ke callback_url. Event `delivery.*` membawa field delivery; event `message.*` membawa `status` dan `counts` (kanal → status → jumlah).",
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "delivery_id": {
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "contact_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "provider_message_id": {
+            "type": "string"
+          },
+          "bounce": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "string"
+          },
+          "delivered_at": {
+            "type": "string"
+          },
+          "read_at": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "example": {
+          "event": "delivery.read",
+          "timestamp": "2026-12-12T03:04:05.000Z",
+          "message_id": "8f3c…",
+          "delivery_id": "1a2b…",
+          "channel": "wa",
+          "address": "6281234567890",
+          "name": "Budi",
+          "contact_id": "",
+          "status": "read",
+          "attempt": 1,
+          "error": "",
+          "provider_message_id": "true_628…@c.us_3EB0…",
+          "bounce": "",
+          "sent_at": "2026-12-12T03:04:00.000Z",
+          "delivered_at": "2026-12-12T03:04:03.000Z",
+          "read_at": "2026-12-12T03:04:05.000Z"
+        }
+      },
+      "BounceReport": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "hard",
+              "soft"
+            ],
+            "default": "hard"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Message-ID email asli (dari header), untuk mencocokkan delivery."
           }
         }
       }

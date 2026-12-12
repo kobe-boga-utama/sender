@@ -116,7 +116,7 @@ func TestGroupNameOptOutAndMockSession(t *testing.T) {
 	if code, _ := call(t, srv, key, "POST", "/api/v1/wa/groups/sync", nil); code != 200 {
 		t.Fatalf("sync: %d", code)
 	}
-	if err := st.AddOptOut(t.Context(), "wa", "6281200000002"); err != nil {
+	if err := st.AddOptOut(t.Context(), "wa", "6281200000002", ""); err != nil {
 		t.Fatal(err)
 	}
 	code, out := call(t, srv, key, "POST", "/api/v1/messages", map[string]any{
