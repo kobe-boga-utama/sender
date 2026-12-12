@@ -19,6 +19,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 - **Opt-out**: alasan opt-out (`unsubscribe`, `stop`, `bounce`, `manual`), API & tab UI untuk melihat, menambah, dan
   menghapus alamat.
 - **Audit log**: jejak aksi UI, API, publik, dan sistem (menu **Audit**, `AUDIT_TTL_DAYS`).
+- **Impor CSV penerima** di form Buat broadcast (tombol atau seret file): CSV dibaca di browser, diubah ke format kotak
+  penerima, dan langsung tampil di kotak itu untuk diperiksa/diedit; bisa dibatalkan.
 - Migrasi `0014_phase2`.
 
 ## [1.0.0] - 2026-12-11

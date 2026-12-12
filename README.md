@@ -327,6 +327,10 @@ Impor memperbarui kontak yang sudah ada (cocok nomor lalu email): field yang dii
 ditambah. Baris tidak valid dilewati dan dilaporkan per baris (`?dry_run=true` = periksa saja). Ekspor
 `GET /api/v1/contacts/export?tag=…` menghasilkan CSV yang bisa diimpor ulang.
 
+Tanpa menyimpan kontak, form **Buat broadcast** juga bisa langsung mengimpor CSV penerima (tombol **Impor CSV** atau
+seret file ke kotak penerima). File dibaca di browser: header `nama`/`nomor`/`email` (juga `grup`, `mention`) dikenali,
+kolom lain menjadi variabel, lalu barisnya dimasukkan ke kotak penerima untuk diperiksa dan diedit sebelum dikirim.
+
 ### Callback status (`callback_url`)
 Isi `callback_url` (http/https) di `POST /api/v1/messages`; worker mengirim `POST` JSON setiap status berubah:
 `delivery.sent|delivered|read|failed|skipped|bounced` dan status akhir broadcast `message.completed|partial|cancelled`
@@ -393,7 +397,7 @@ Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_
 | **Template** | kelola template WA & email |
 | **API Key** | buat, salin, cabut API key |
 | **API Docs** | `/docs/` (Scalar) |
-| **Buat broadcast** | form broadcast: penerima (nomor/email/grup, mention, dari tag kontak), template, preview, lampiran |
+| **Buat broadcast** | form broadcast: penerima (nomor/email/grup, mention, dari tag kontak, impor CSV), template, preview, lampiran |
 
 ## Database
 

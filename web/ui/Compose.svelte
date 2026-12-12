@@ -7,6 +7,7 @@
   import BodyEditor from './BodyEditor.svelte'
   import MessagePreview from './MessagePreview.svelte'
   import Attachments from './Attachments.svelte'
+  import { csvToLines } from './csv.js'
 
   // #/new?tpl=<id|nama>&group=<id grup>&session=<sesi WA>&mention=<nomor;nomor|all>&ctag=<tag,tag>&cmatch=any|all&cids=<id,id>
   let { tpl = '', group = '', session = '', mention = '', ctag = '', cmatch = '', cids = '' } = $props()
@@ -196,6 +197,42 @@
   })
   const recipientVars = $derived([...new Set([...parsed.flatMap((r) => Object.keys(r.vars)), ...(parsed.some((r) => r.mentions.length) ? ['mention'] : [])])])
 
+  // ---- impor CSV: isi file diubah ke format kotak penerima lalu ditambahkan ke kotak itu
+  let csvInput = $state()
+  let csvNote = $state(null) // { file, count, notes, prev } | { error }
+  let dragging = $state(false)
+  async function importCSV(file) {
+    if (!file) return
+    if (file.size > 20 << 20) {
+      csvNote = { error: `${file.name} terlalu besar (maks 20 MB).` }
+      return
+    }
+    const res = csvToLines(await file.text())
+    if (res.error) {
+      csvNote = { error: `${file.name}: ${res.error}` }
+      return
+    }
+    const prev = recipientsText
+    const base = prev.replace(/\s+$/, '')
+    recipientsText = (base ? base + '\n' : '') + res.lines.join('\n')
+    csvNote = { file: file.name, count: res.lines.length, notes: res.notes, prev, after: recipientsText, appended: !!base }
+  }
+  function onCSVPicked(e) {
+    importCSV(e.currentTarget.files?.[0])
+    e.currentTarget.value = '' // file yang sama bisa dipilih lagi
+  }
+  function onDrop(e) {
+    dragging = false
+    const f = e.dataTransfer?.files?.[0]
+    if (!f) return
+    e.preventDefault()
+    importCSV(f)
+  }
+  function undoCSV() {
+    recipientsText = csvNote.prev
+    csvNote = null
+  }
+
   const SAMPLE = 'Budi Santoso, 081234567890, budi@contoh.id, order=INV-001\nSari Dewi, +628111222333, , order=INV-002\nTono, , tono@contoh.id, order=INV-003'
 
   // ---- jadwal
@@ -359,9 +396,13 @@
     <section class="card p-5">
       <div class="mb-3 flex items-center justify-between gap-2">
         <h2 class="flex items-center gap-2.5 text-sm font-semibold"><span class={step(3)}>3</span>Penerima</h2>
-        {#if !recipientsText}
-          <button type="button" onclick={() => (recipientsText = SAMPLE)} class="cursor-pointer text-xs font-medium text-brand hover:underline">Isi contoh</button>
-        {/if}
+        <div class="flex items-center gap-3">
+          {#if !recipientsText}
+            <button type="button" onclick={() => (recipientsText = SAMPLE)} class="cursor-pointer text-xs font-medium text-brand hover:underline">Isi contoh</button>
+          {/if}
+          <button type="button" onclick={() => csvInput.click()} class="btn btn-ghost px-2 py-1 text-xs"><Icon name="upload" size={13} />Impor CSV</button>
+          <input bind:this={csvInput} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" class="hidden" onchange={onCSVPicked} />
+        </div>
       </div>
       {#if contactTags.length || cIds.length}
         <div class="mb-4 rounded-lg border border-line p-3">
@@ -391,7 +432,13 @@
           <p class="hint mt-2">Nama, nomor, email, dan variabel diambil dari kontak; kontak yang opt-out dilewati. Bisa digabung dengan daftar di bawah.</p>
         </div>
       {/if}
-      <div class="overflow-hidden rounded-lg border border-line focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
+      <div role="group" aria-label="Kotak penerima, bisa menerima file CSV" class="relative overflow-hidden rounded-lg border focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20 {dragging ? 'border-brand ring-2 ring-brand/20' : 'border-line'}"
+        ondragover={(e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); dragging = true } }}
+        ondragleave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) dragging = false }}
+        ondrop={onDrop}>
+        {#if dragging}
+          <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-brand-soft/80 text-sm font-medium text-brand">Lepaskan file CSV untuk mengimpor penerima</div>
+        {/if}
         <div class="flex items-center gap-3 border-b border-line bg-surface-2/50 px-3 py-1.5 font-mono text-[11px] text-ink-3">
           <span>nama</span><span>·</span><span>nomor / id grup</span><span>·</span><span>email</span><span>·</span><span>var=nilai …</span><span>·</span><span>mention=…</span>
         </div>
@@ -399,7 +446,23 @@
           class="block w-full resize-y bg-surface px-3 py-2.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
           placeholder={SAMPLE}></textarea>
       </div>
+      {#if csvNote?.error}
+        <p class="mt-2 flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          <span class="flex-1">{csvNote.error}</span>
+          <button type="button" class="cursor-pointer opacity-70 hover:opacity-100" onclick={() => (csvNote = null)} aria-label="Tutup">✕</button>
+        </p>
+      {:else if csvNote}
+        <div class="mt-2 flex items-start gap-2 rounded-lg bg-brand-soft/60 px-3 py-2 text-xs">
+          <div class="flex-1">
+            <p class="font-medium">{csvNote.count} penerima dari <span class="font-mono">{csvNote.file}</span> {csvNote.appended ? 'ditambahkan di akhir kotak' : 'dimasukkan ke kotak'}. Periksa lalu edit bila perlu.</p>
+            {#each csvNote.notes as n}<p class="text-ink-2">{n}</p>{/each}
+          </div>
+          {#if recipientsText === csvNote.after}<button type="button" class="cursor-pointer font-medium text-brand hover:underline" onclick={undoCSV}>Batalkan</button>{/if}
+          <button type="button" class="cursor-pointer text-ink-3 hover:text-ink" onclick={() => (csvNote = null)} aria-label="Tutup">✕</button>
+        </div>
+      {/if}
       <p class="hint mt-1.5">
+        Impor CSV (atau seret file ke kotak): header <span class="font-mono">nama, nomor, email</span>, kolom lain menjadi variabel.
         Satu penerima per baris, kolom boleh kosong. Nomor lokal 08… otomatis menjadi 628….
         Kirim ke grup WhatsApp dengan id grup (<span class="font-mono">120363…@g.us</span>, lihat <a href="#/groups" class="text-brand hover:underline">Grup WA</a>).
         <span class="font-mono">mention=0812…;0813…</span> menyebut anggota, <span class="font-mono">mention=all</span> semua anggota grup;
