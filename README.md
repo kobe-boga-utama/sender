@@ -29,7 +29,7 @@ kontak/tag/impor CSV, dan audit log.
 
 - [Arsitektur](#arsitektur)
 - [Mulai cepat](#mulai-cepat)
-- [Deploy dengan Docker Compose](#deploy-dengan-docker-compose)
+- [Deploy dengan Docker Compose](#deploy-dengan-docker-compose) · [Cloudflare Tunnel](#cloudflare-tunnel)
 - [Konfigurasi](#konfigurasi)
 - [API](#api)
 - [Fitur](#fitur):
@@ -172,6 +172,7 @@ SMTP_FROM=Nama <akun@gmail.com>
 | Target | Keterangan |
 |---|---|
 | `make dev` / `make dev-down` / `make dev-logs` | stack dev di kontainer dengan hot reload (UI :5173, API :8081), terpisah dari produksi / hentikan / log |
+| `make dev-tunnel-url` | URL Quick Tunnel dev yang aktif (lihat [Cloudflare Tunnel](#cloudflare-tunnel)) |
 | `make build` / `make run` | build UI + binary ke `bin/sender` / build lalu jalankan |
 | `make ui` | `npm install && npm run build` di `web/` |
 | `make test` | `go test ./...` |
@@ -201,6 +202,79 @@ make docker-up                           # nginx + producer + worker + waha
 dilakukan dari halaman **Layanan** di UI Sender. WAHA mengirim event `message.ack` & `message` langsung ke
 `http://producer:8080/webhooks/waha` (HMAC SHA-512 dengan `WAHA_WEBHOOK_SECRET`); `/webhooks/` diblokir di nginx.
 Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
+
+**Login UI** dibatasi 10 percobaan gagal per IP per 15 menit (IPv6 per /64). Setelah itu `429` sampai jendelanya
+habis, termasuk untuk password yang benar, dan aksi `login.locked` tercatat di audit log. Login berhasil
+mengosongkan hitungan. Karena kuncinya IP, pengguna di balik NAT yang sama ikut terkunci; pastikan
+`TRUSTED_PROXIES` benar bila Sender ada di balik proxy, supaya semua pengguna tidak terbaca sebagai IP proxy.
+Selama `ADMIN_PASS` masih bawaan (`admin`, `ganti-ini`, atau kosong), login hanya diterima dari IP lokal
+(loopback/privat) dan ditolak dari internet.
+
+### Cloudflare Tunnel
+
+Membuka Sender ke internet lewat [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+tanpa membuka port. Domain harus dikelola DNS Cloudflare (nameserver diarahkan ke Cloudflare; domain boleh dibeli di
+mana saja). Token tunnel ada di Zero Trust → **Networks → Tunnels** → tunnel → **Configure** (string setelah
+`--token`). Token disimpan di file tersendiri (sudah di `.gitignore`), bukan di `.env`, supaya tidak ikut masuk ke
+environment kontainer aplikasi (`env_file: .env`). Di stack dev, file itu tetap terbaca di `/src` karena seluruh repo
+di-mount ke producer/worker, sama seperti `.env`.
+
+Dev dan produksi memakai **tunnel berbeda**: satu token yang jalan di dua tempat membuat Cloudflare membagi request
+secara acak ke kedua stack. Profil dipilih lewat `COMPOSE_PROFILES` di `.env` (gabungkan dengan koma).
+
+**Produksi.** Service cloudflared dan network `sender-tunnel` tidak ada di `docker-compose.yml`, supaya server yang
+tidak memakai tunnel ini (termasuk yang sudah punya tunnel sendiri ke port 80) tidak terpengaruh. Tambahkan di
+`docker-compose.override.yml` (lokal, tidak di-commit) pada mesin yang memakai tunnel:
+
+```yaml
+services:
+  nginx:
+    networks:
+      main-network: {}
+      tunnel: { aliases: [nginx-tunnel] }
+  cloudflared:
+    container_name: sender-cloudflared
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: [{ path: .env.cloudflared, required: true }] # TUNNEL_TOKEN=...
+    depends_on: [nginx]
+    restart: always
+    networks: [main-network, tunnel] # main-network untuk internet; tunnel → nginx-tunnel:8000
+    logging: # anchor *logging dari docker-compose.yml tidak berlaku lintas file
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  tunnel: # khusus nginx ↔ cloudflared
+    name: sender-tunnel
+    internal: true
+    ipam:
+      config: [{ subnet: "${TUNNEL_SUBNET:-10.254.254.0/28}" }]
+```
+
+Lalu isi `.env.cloudflared` (`TUNNEL_TOKEN=...`), `COMPOSE_PROFILES=tunnel`, `PUBLIC_URL=https://sender.domainanda.com`,
+dan `make docker-up`. Public Hostname di dashboard: Service `HTTP` → **`nginx-tunnel:8000`**.
+
+Port 8000 milik nginx khusus tunnel: tidak dipublish ke host, dan hanya menerima koneksi dari network `sender-tunnel`
+(internal, isinya hanya nginx dan cloudflared; subnet `TUNNEL_SUBNET`, default `10.254.254.0/28`). Bila subnet itu
+sudah dipakai network lain, VPN, atau LAN, `docker compose up` gagal; cek dulu dengan
+`ip route | grep 10.254.` dan ganti `TUNNEL_SUBNET` bila perlu. Tanpa override ini port 8000 selalu `403`.
+Kontainer lain di `main-network` mendapat `403`. Hanya di port itu `CF-Connecting-IP` dipakai sebagai IP klien, jadi
+audit log dan batas login memakai IP asli; di port 80 header itu diabaikan agar tidak bisa dipalsukan.
+
+**Dev** (`docker-compose.dev.yml`, service sudah tersedia):
+
+| Profil | Kebutuhan | Keterangan |
+|---|---|---|
+| `dev-tunnel` | `.env.cloudflared-dev` (`TUNNEL_TOKEN=...`), `DEV_PUBLIC_URL=https://sender-dev.domainanda.com` | Public Hostname: Service `HTTP` → `ui:5173`. Host `DEV_PUBLIC_URL` otomatis diizinkan Vite. |
+| `quick-tunnel` | tidak ada | URL acak `*.trycloudflare.com`, berganti tiap restart: `make dev-tunnel-url`. `PUBLIC_URL` tidak ikut URL itu, jadi cookie tanpa `Secure` dan link unduhan tidak bisa dibuka penerima; cukup untuk mencoba UI. |
+
+Lewat tunnel dev, `/webhooks/*` tidak diteruskan Vite (sama seperti nginx produksi), dan IP klien diteruskan lewat
+`X-Forwarded-For` (`TRUSTED_PROXIES` dev memakai nama kontainer `sender-dev-ui`, `sender-dev-cloudflared`,
+`sender-dev-cloudflared-quick`, bukan nama service, karena producer juga ada di network `lerd`). Dev memakai `ADMIN_USER`/`ADMIN_PASS`
+yang sama dengan produksi (satu `.env`), jadi pakai password yang kuat sebelum membukanya ke internet.
+`make dev-down` dan `make docker-down` menghentikan service dari semua profil.
 
 ## Konfigurasi
 

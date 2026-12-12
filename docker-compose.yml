@@ -21,6 +21,9 @@ services:
     environment:
       TZ: Asia/Jakarta
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      # dipakai deploy/nginx.conf untuk port tunnel (8000); network-nya hanya ada bila ditambahkan di
+      # docker-compose.override.yml (lihat README, Cloudflare Tunnel). Tanpa itu port 8000 selalu 403.
+      TUNNEL_SUBNET: ${TUNNEL_SUBNET:-10.254.254.0/28}
     depends_on: [producer]
     restart: always
     networks: [main-network]

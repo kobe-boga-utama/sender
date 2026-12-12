@@ -19,6 +19,7 @@
   const LABEL = {
     login: 'Login',
     'login.failed': 'Login gagal',
+    'login.locked': 'Login dikunci',
     logout: 'Logout',
     'message.create': 'Buat broadcast',
     'message.cancel': 'Batalkan broadcast',
@@ -52,7 +53,7 @@
     'email.test_send': 'Tes kirim email',
     'wa.groups_sync': 'Sync grup WA',
   }
-  const danger = (a) => /delete|revoke|failed|bounce|cancel/.test(a)
+  const danger = (a) => /delete|revoke|failed|locked|bounce|cancel/.test(a)
 
   let items = $state([])
   let total = $state(0)

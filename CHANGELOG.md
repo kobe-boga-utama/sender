@@ -6,6 +6,32 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+### Ditambahkan
+
+- **Cloudflare Tunnel**: stack dev punya profil `dev-tunnel` (tunnel bertoken, `DEV_PUBLIC_URL`) dan `quick-tunnel`
+  (URL acak `*.trycloudflare.com`, `make dev-tunnel-url`); produksi lewat service cloudflared di
+  `docker-compose.override.yml` (contoh di README). Token di `.env.cloudflared`/`.env.cloudflared-dev`, tidak ikut
+  masuk ke environment kontainer aplikasi.
+- nginx mendengarkan port 8000 khusus tunnel (tidak dipublish) yang memakai `CF-Connecting-IP` sebagai IP klien.
+  Port itu hanya menerima koneksi dari network internal `sender-tunnel` (`TUNNEL_SUBNET`, alias `nginx-tunnel`),
+  yang ditambahkan lewat `docker-compose.override.yml`; kontainer lain di `main-network` mendapat `403`.
+  `docker-compose.yml` tidak membuat network baru, jadi server tanpa override tidak berubah.
+
+### Keamanan
+
+- Login UI dibatasi 10 percobaan gagal per IP (IPv6 per /64) per 15 menit (`429`, tercatat `login.locked` di audit
+  log); percobaan dipesan sebelum password diperiksa sehingga request paralel tidak bisa melewati batas, dan peta
+  percobaan yang penuh tidak membuka kunci IP yang sedang terkunci.
+- Selama `ADMIN_PASS` masih bawaan (`admin`, `ganti-ini`, kosong), login hanya diterima dari IP lokal.
+- `TRUSTED_PROXIES` dev memakai nama kontainer, bukan nama service yang bisa dipakai project lain di network `lerd`.
+- Proxy Vite dev tidak lagi meneruskan `/webhooks/*`, meneruskan IP klien lewat `X-Forwarded-For`, dan membuang
+  `X-Real-IP` kiriman klien.
+
+### Diubah
+
+- `make dev-down` dan `make docker-down` menghentikan service dari semua profil, jadi network bisa dihapus walau
+  `COMPOSE_PROFILES` sudah diganti.
+
 ## [1.1.0] - 2026-12-12
 
 Fase 2: callback status, bounce email, buku kontak, audit log, serta tampilan baru yang gelap dan ramah ponsel.
