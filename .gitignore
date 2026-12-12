@@ -7,6 +7,8 @@ web/dist/*
 docker-compose.override.yml
 sessions/
 media/
+sessions-dev/
+media-dev/
 .codegraph/
 deploy/htpasswd
 .claude/settings.local.json
