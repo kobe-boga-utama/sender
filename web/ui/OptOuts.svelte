@@ -4,6 +4,7 @@
   import { api, fmtTime } from './api.js'
   import { confirmDialog } from './dialog.svelte.js'
   import Icon from './Icon.svelte'
+  import SelectMenu from './SelectMenu.svelte'
 
   const PAGE = 50
   const REASONS = { unsubscribe: 'Link unsubscribe', stop: 'Balasan STOP', bounce: 'Bounce email', manual: 'Manual' }
@@ -38,6 +39,13 @@
   }
 
   let addCh = $state('wa')
+  const CHANNELS = [{ value: 'wa', label: 'WhatsApp' }, { value: 'email', label: 'Email' }]
+  const channelOptions = [{ value: '', label: 'Semua kanal' }, { divider: true }, ...CHANNELS]
+  const reasonOptions = [
+    { value: '', label: 'Semua alasan' },
+    { divider: true },
+    ...Object.entries(REASONS).map(([value, label]) => ({ value, label })),
+  ]
   let addAddr = $state('')
   async function add(e) {
     e.preventDefault()
@@ -66,8 +74,8 @@
 
 <section class="card mb-3 p-4">
   <form onsubmit={add} class="flex flex-wrap items-end gap-2">
-    <label class="max-sm:w-full"><span class="label">Kanal</span>
-      <select class="input sm:w-auto" bind:value={addCh}><option value="wa">WhatsApp</option><option value="email">Email</option></select></label>
+    <div class="max-sm:w-full"><span class="label" aria-hidden="true">Kanal</span>
+      <SelectMenu label="Kanal" options={CHANNELS} value={addCh} onchange={(v) => (addCh = v)} /></div>
     <label class="w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1"><span class="label">Blokir alamat</span>
       <input class="input" bind:value={addAddr} inputmode={addCh === 'wa' ? 'tel' : 'email'} placeholder={addCh === 'wa' ? '08xx…' : 'email@contoh.id'} required /></label>
     <button class="btn btn-secondary max-sm:w-full" disabled={!addAddr.trim()}><Icon name="ban" size={14} />Blokir alamat</button>
@@ -79,13 +87,12 @@
     <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="search" size={15} /></span>
     <input class="input pl-9" placeholder="Cari alamat…" bind:value={q} oninput={reload} aria-label="Cari alamat" />
   </div>
-  <select class="input w-auto flex-1 sm:flex-none" bind:value={channel} onchange={reload} aria-label="Kanal">
-    <option value="">Semua kanal</option><option value="wa">WhatsApp</option><option value="email">Email</option>
-  </select>
-  <select class="input w-auto flex-1 sm:flex-none" bind:value={reason} onchange={reload} aria-label="Alasan">
-    <option value="">Semua alasan</option>
-    {#each Object.entries(REASONS) as [k, l]}<option value={k}>{l}</option>{/each}
-  </select>
+  <div class="min-w-0 flex-1 sm:flex-none">
+    <SelectMenu label="Kanal" options={channelOptions} value={channel} onchange={(v) => { channel = v; reload() }} />
+  </div>
+  <div class="min-w-0 flex-1 sm:flex-none">
+    <SelectMenu label="Alasan" align="right" options={reasonOptions} value={reason} onchange={(v) => { reason = v; reload() }} />
+  </div>
 </div>
 
 {#if error}<p class="mb-3 rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-300" role="alert">{error}</p>{/if}

@@ -2,10 +2,11 @@
   // Dropdown pilih-satu bergaya sama dengan StatusFilter (Riwayat).
   // options: [{ value, label, hint?, dot? }] atau { divider: true } sebagai pemisah.
   // align="right" untuk dropdown di ujung kanan agar popover tidak keluar layar.
+  // id dipasang di tombol pemicu agar bisa dihubungkan dengan <label for>; icon = ikon di kiri teks.
   import { tick } from 'svelte'
   import Icon from './Icon.svelte'
 
-  let { options = [], value = '', label = 'Pilih', align = 'left', onchange } = $props()
+  let { options = [], value = '', label = 'Pilih', align = 'left', id, icon, onchange } = $props()
 
   let root, trigger
   let list = $state()
@@ -50,9 +51,10 @@
 <svelte:window onpointerdown={onWindowDown} />
 
 <div class="relative" bind:this={root}>
-  <button type="button" bind:this={trigger} onclick={() => (open ? close() : show())} onkeydown={onTriggerKey}
+  <button type="button" {id} bind:this={trigger} onclick={() => (open ? close() : show())} onkeydown={onTriggerKey}
     aria-haspopup="listbox" aria-expanded={open} aria-label="{label}: {current?.label ?? ''}"
     class="inline-flex min-h-9 w-full min-w-44 items-center gap-2 rounded-md border border-line-2 bg-transparent px-3 text-sm transition hover:bg-surface-2 {open ? 'bg-surface-2' : ''}">
+    {#if icon}<span class="shrink-0 text-ink-3"><Icon name={icon} size={15} /></span>{/if}
     {#if value && current?.dot}<span class="size-2 shrink-0 rounded-full {current.dot}"></span>{/if}
     <span class="{value ? 'text-ink' : 'text-ink-3'} min-w-0 flex-1 truncate text-left">{current?.label ?? ''}</span>
     <span class="text-ink-3"><Icon name="updown" size={14} /></span>
@@ -61,7 +63,7 @@
   {#if open}
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div role="listbox" aria-label={label} bind:this={list} onkeydown={onListKey}
-      class="absolute top-full {align === 'right' ? 'right-0' : 'left-0'} z-30 mt-2 max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line-2 bg-surface-2 p-1.5 shadow-[0_4px_32px_rgb(8_9_10/0.6)]">
+      class="absolute top-full {align === 'right' ? 'right-0' : 'left-0'} z-30 mt-2 max-h-80 w-64 min-w-full max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line-2 bg-surface-2 p-1.5 shadow-[0_4px_32px_rgb(8_9_10/0.6)]">
       {#each options as o}
         {#if o.divider}
           <div class="my-1 border-t border-line-2"></div>
