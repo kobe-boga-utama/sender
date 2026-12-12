@@ -1,15 +1,20 @@
-# Sender — Broadcast Notification WA & Email
+# Sender: Broadcast Notification WA & Email
 
 [![CI](https://github.com/kobe-boga-utama/sender/actions/workflows/ci.yml/badge.svg)](https://github.com/kobe-boga-utama/sender/actions/workflows/ci.yml)
 [![Lisensi: Apache-2.0](https://img.shields.io/badge/lisensi-Apache--2.0-blue.svg)](LICENSE)
 
 Layanan broadcast notifikasi **WhatsApp** (via [WAHA](https://waha.devlike.pro/)) dan **Email** (SMTP) dengan API,
 antrean, retry, opt-out, template, lampiran file, dan dashboard web.
+
 Implementasi PRD (MVP, FR-01…FR-12) plus fase 2: opt-out, cancel, retry, `callback_url`, bounce email,
 kontak/tag/impor CSV, dan audit log.
 
-**Stack:** Go 1.27 (`net/http`, tanpa framework) · SQLite (WAL, migrasi berversi) · UI Svelte 5 + Tailwind 4 (Vite),
-di-embed ke binary · nginx + WAHA (GOWS) lewat Docker Compose.
+| Komponen | Teknologi |
+|---|---|
+| Backend | Go 1.27 (`net/http`, tanpa framework) |
+| Database | SQLite (WAL, migrasi berversi) |
+| UI | Svelte 5 + Tailwind 4 (Vite), di-embed ke binary |
+| Deploy | nginx + WAHA (GOWS) lewat Docker Compose |
 
 > [!WARNING]
 > **WhatsApp tidak resmi.** Pengiriman WA memakai [WAHA](https://waha.devlike.pro/), API WhatsApp tidak resmi yang
@@ -20,23 +25,67 @@ di-embed ke binary · nginx + WAHA (GOWS) lewat Docker Compose.
 > **Kredensial bawaan.** Tanpa `ADMIN_USER`/`ADMIN_PASS`, login UI adalah `admin`/`admin`. Ganti sebelum Sender bisa
 > diakses dari jaringan, dan isi semua secret di `.env` dengan nilai acak. Lihat [SECURITY.md](SECURITY.md).
 
+## Daftar isi
+
+- [Arsitektur](#arsitektur)
+- [Mulai cepat](#mulai-cepat)
+- [Deploy dengan Docker Compose](#deploy-dengan-docker-compose)
+- [Konfigurasi](#konfigurasi)
+- [API](#api)
+- [Fitur](#fitur):
+  [template](#template-broadcast) ·
+  [grup WA & mention](#grup-whatsapp--mention) ·
+  [lampiran](#lampiran-file) ·
+  [kontak](#kontak-tag--impor-csv) ·
+  [callback](#callback-status-callback_url) ·
+  [bounce](#bounce-email) ·
+  [audit](#audit-log) ·
+  [riwayat & retensi](#riwayat--retensi)
+- [UI admin](#ui-admin)
+- [Database](#database) · [Kontribusi](#kontribusi) · [Lisensi](#lisensi)
+
 ## Arsitektur
 
-```
-klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
-                                                             ├─ SQLite (data/sender.db + files/)
-                           worker (antrean WA & email) ──────┘
-                              │                 │
-                              ▼                 ▼
-                     WAHA (WhatsApp)        SMTP (Mailpit / server email)
+```mermaid
+flowchart TB
+    nginx("nginx")
+    producer("Producer (API)")
+    ui("Message UI")
+    db("SQLite<br/>messages + deliveries (antrean)")
+    wwa("Worker WA<br/>rate limit + retry")
+    wem("Worker Email<br/>rate limit + retry")
+    waha("WAHA")
+    smtp("SMTP / provider email")
+    rcpt("Penerima (user notification)")
+
+    nginx -->|"/api/v1"| producer
+    nginx -->|"/ (login)"| ui
+    nginx -->|"/waha (admin)"| waha
+    ui -->|"buat broadcast"| producer
+    ui -->|"baca status"| db
+    producer -->|"tulis, 1 transaksi"| db
+    db <-->|"klaim + update status"| wwa
+    db <-->|"klaim + update status"| wem
+    wwa -->|"kirim pesan"| waha
+    wem -->|"kirim email"| smtp
+    waha -->|"webhook ack + STOP"| producer
+    waha --> rcpt
+    smtp --> rcpt
+
+    classDef worker fill:#e3eefa,stroke:#2b7bd6,stroke-width:2px,color:#1f2328
+    class wwa,wem worker
+    linkStyle 3,6,7,8,9,10 stroke:#2b7bd6,stroke-width:2px
 ```
 
-- **producer** — REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
-- **worker** — mengirim callback status ke `callback_url` klien; mengambil delivery dari antrean, mengirim WA (jeda acak `WA_MIN_DELAY_SEC`–`WA_MAX_DELAY_SEC`,
-  batas harian per sesi) dan email (`EMAIL_RATE_PER_SEC`, `EMAIL_WORKERS`), retry dengan backoff
-  (`MAX_ATTEMPTS`), worker retensi, serta sync grup WA per sesi ke SQLite (`WA_GROUP_SYNC_MIN`).
-- Satu binary `sender`, mode: `sender` (= `all`, producer + worker), `sender producer`, `sender worker`
-  (berbagi file SQLite yang sama, jadi harus satu host).
+- **producer**: REST API `/api/v1`, UI admin, webhook WAHA, link unsubscribe, unduhan lampiran bertanda tangan.
+- **worker**: mengambil delivery dari antrean lalu mengirim WA dan email, dengan retry dan backoff (`MAX_ATTEMPTS`).
+  - WA: jeda acak antara `WA_MIN_DELAY_SEC` dan `WA_MAX_DELAY_SEC`, batas harian per sesi.
+  - Email: laju `EMAIL_RATE_PER_SEC`, paralelisme `EMAIL_WORKERS`.
+  - Juga mengirim callback status ke `callback_url` klien, menjalankan retensi, dan menyinkronkan grup WA per sesi
+    ke SQLite (`WA_GROUP_SYNC_MIN`).
+
+Satu binary `sender` punya tiga mode: `sender` (= `all`, producer + worker), `sender producer`, dan `sender worker`.
+Mode-mode ini berbagi file SQLite yang sama, jadi harus berjalan di satu host.
 
 ### Struktur repo
 
@@ -52,14 +101,20 @@ klien/aplikasi ──► nginx ──► producer (API + UI + webhook) ──┐
 | `web/` | UI Svelte (`ui/`), `public/openapi.json`, halaman `/docs/` (Scalar) |
 | `deploy/nginx.conf` | reverse proxy (dipakai docker compose) |
 
-## Unduh binary
+## Mulai cepat
+
+### Unduh binary
 
 Binary siap pakai untuk Linux, macOS, dan Windows (amd64/arm64) tersedia di
 [Releases](https://github.com/kobe-boga-utama/sender/releases/latest), lengkap dengan `checksums.txt`.
-Ekstrak arsipnya, salin `.env.example` menjadi `.env`, lalu jalankan `./sender` (cek versi dengan `./sender version`).
+
+1. Ekstrak arsipnya.
+2. Salin `.env.example` menjadi `.env`.
+3. Jalankan `./sender` (cek versi dengan `./sender version`).
+
 Perubahan tiap versi dicatat di [CHANGELOG.md](CHANGELOG.md).
 
-## Menjalankan lokal
+### Menjalankan dari source
 
 Butuh Go 1.27+ dan Node 22+.
 
@@ -70,18 +125,40 @@ make dev                      # go run, WA mock, jeda WA 0 detik → http://loca
 make build && ./bin/sender
 ```
 
-- UI: http://localhost:8080 (`SENDER_ADDR`, default `:8080`). Login default `admin` / `admin` (ganti via `ADMIN_USER`/`ADMIN_PASS`).
-- Dev UI dengan hot-reload: `cd web && npm run dev` → http://localhost:5173 (proxy `/api` ke :8080).
-- Email lokal → Mailpit (`SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_ENCRYPTION=none`); lihat hasil di http://localhost:8025
-- Email sungguhan (Gmail) → `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_ENCRYPTION=tls`, `SMTP_USER=akun@gmail.com`,
-  `SMTP_PASSWORD=<App Password 16 huruf>` (akun wajib 2FA; password login Google ditolak), `SMTP_FROM=Nama <akun@gmail.com>`.
-  Gmail membatasi ±500 email/hari dan memblokir login beruntun, jadi turunkan `EMAIL_RATE_PER_SEC` (mis. 1) dan `EMAIL_WORKERS`.
-  Penolakan kuota (`5.4.5`) dianggap gagal sementara dan di-retry; status di menu Layanan menguji TLS + login (di-cache 1 menit).
-  (`EMAIL_INBOX_URL` memunculkan link inbox di UI). Catatan: `.env.example` memakai host docker `lerd-mailpit`.
-- `WAHA_URL` kosong ⇒ WA memakai **mock**: nomor berakhiran `0000` gagal permanen, `9999` gagal sementara
-  (uji retry); ack delivered/read disimulasikan.
-- API key pertama dicetak di log saat start (hanya sekali).
-- Test: `make test`.
+- **UI:** http://localhost:8080 (`SENDER_ADDR`, default `:8080`). Login default `admin` / `admin`
+  (ganti via `ADMIN_USER`/`ADMIN_PASS`).
+- **Dev UI dengan hot-reload:** jalankan `cd web && npm run dev`, lalu buka http://localhost:5173
+  (proxy `/api` ke :8080).
+- **API key pertama** dicetak di log saat start (hanya sekali).
+- **Test:** `make test`.
+
+**WA mock.** Bila `WAHA_URL` kosong, WA memakai mock: nomor berakhiran `0000` gagal permanen, `9999` gagal sementara
+(untuk uji retry), dan ack delivered/read disimulasikan.
+
+**Email lokal (Mailpit).** Hasil kiriman terlihat di http://localhost:8025. Isi `EMAIL_INBOX_URL` agar link inbox
+muncul di UI. `.env.example` memakai host docker `lerd-mailpit`.
+
+```env
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_ENCRYPTION=none
+```
+
+**Email sungguhan (Gmail).** Akun wajib 2FA dan memakai App Password; password login Google ditolak.
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_ENCRYPTION=tls
+SMTP_USER=akun@gmail.com
+SMTP_PASSWORD=<App Password 16 huruf>
+SMTP_FROM=Nama <akun@gmail.com>
+```
+
+- Gmail membatasi ±500 email/hari dan memblokir login beruntun, jadi turunkan `EMAIL_RATE_PER_SEC` (mis. 1) dan
+  `EMAIL_WORKERS`.
+- Penolakan kuota (`5.4.5`) dianggap gagal sementara dan di-retry.
+- Status email di menu **Layanan** menguji TLS + login (di-cache 1 menit).
 
 ### Perintah Make
 
@@ -98,13 +175,6 @@ make build && ./bin/sender
 | `make docker-apikey NAME=…` / `docker-apikey-list` / `docker-apikey-revoke KEY=…` | kelola API key (docker) |
 | `make docker-up` / `docker-down` / `docker-logs` / `docker-build` | kelola stack docker compose |
 
-### API key
-
-Semua endpoint `/api/v1` memakai header `X-Api-Key`. Kelola di UI (menu **API Key**, ada tombol salin) atau CLI
-`sender apikey create <nama> | list | revoke <id|nama>`. Key baru hanya tampil sekali di CLI; salinannya disimpan
-terenkripsi dengan `APIKEY_SECRET` (kosong = `SESSION_SECRET`) agar bisa disalin ulang dari UI —
-**jangan ganti secret ini setelah dipakai**. Key yang dicabut langsung dihapus permanen.
-
 ## Deploy dengan Docker Compose
 
 ```bash
@@ -113,18 +183,24 @@ docker network create main-network       # network eksternal yang dipakai compos
 make docker-up                           # nginx + producer + worker + waha
 ```
 
-- Akses lewat nginx di `http://localhost:${NGINX_PORT}` (default **3035**); `PUBLIC_URL` harus alamat yang bisa dibuka
-  penerima (dipakai untuk link unsubscribe & link unduhan lampiran).
-- Data SQLite & file di volume `sender-data` (`/data`); sesi & media WAHA di `./sessions` dan `./media`.
-- `docker-compose.override.yml` menambahkan network `lerd` agar producer/worker bisa menjangkau `lerd-mailpit`.
-- WAHA: dashboard & Swagger dimatikan, port tidak dibuka. Tambah/hapus sesi, scan QR, dan kirim tes dilakukan dari
-  halaman **Layanan** di UI Sender. WAHA mengirim event `message.ack` & `message` langsung ke
-  `http://producer:8080/webhooks/waha` (HMAC SHA-512 dengan `WAHA_WEBHOOK_SECRET`); `/webhooks/` diblokir di nginx.
-- Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
+- **Akses** lewat nginx di `http://localhost:${NGINX_PORT}` (default 3035).
+- **`PUBLIC_URL`** harus alamat yang bisa dibuka penerima, karena dipakai untuk link unsubscribe dan link unduhan
+  lampiran.
+- **Data:** SQLite & file di volume `sender-data` (`/data`); sesi & media WAHA di `./sessions` dan `./media`.
+- **Mailpit:** `docker-compose.override.yml` menambahkan network `lerd` agar producer/worker bisa menjangkau
+  `lerd-mailpit`.
+
+**WAHA** berjalan tanpa dashboard dan Swagger, dan port-nya tidak dibuka. Tambah/hapus sesi, scan QR, dan kirim tes
+dilakukan dari halaman **Layanan** di UI Sender. WAHA mengirim event `message.ack` & `message` langsung ke
+`http://producer:8080/webhooks/waha` (HMAC SHA-512 dengan `WAHA_WEBHOOK_SECRET`); `/webhooks/` diblokir di nginx.
+Nama event/nilai ack perlu dicek ulang terhadap versi WAHA yang dipakai (sesuai PRD).
 
 ## Konfigurasi
 
-Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing-masing):
+Lihat `.env.example`. Variabel lampiran dan retensi ada di bagian [Lampiran file](#lampiran-file) dan
+[Riwayat & retensi](#riwayat--retensi).
+
+**Umum & keamanan**
 
 | Variabel | Default | Keterangan |
 |---|---|---|
@@ -134,39 +210,69 @@ Lihat `.env.example`. Variabel utama (lampiran & retensi ada di bagiannya masing
 | `DEFAULT_COUNTRY_CODE` | `62` | nomor lokal `08xx` → `628xx` |
 | `ADMIN_USER` / `ADMIN_PASS` | `admin` / `admin` | login UI |
 | `SESSION_SECRET`, `UNSUBSCRIBE_SECRET`, `APIKEY_SECRET` | dev value | **wajib diganti** di produksi |
+| `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
+| `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
+| `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
+| `AUDIT_TTL_DAYS` | `90` | umur audit log (`0` = selamanya) |
+| `TRUSTED_PROXIES` | – (compose: `nginx`) | IP/CIDR/hostname proxy yang boleh mengisi IP klien lewat `X-Real-IP`/`X-Forwarded-For` (audit log); kosong = header diabaikan |
+
+**Email (SMTP)**
+
+| Variabel | Default | Keterangan |
+|---|---|---|
 | `SMTP_HOST` / `SMTP_PORT` | `127.0.0.1` / `1025` | server SMTP |
 | `SMTP_USER` / `SMTP_PASSWORD` | – / – | login SMTP (`SMTP_PASS` lama tetap dibaca); AUTH PLAIN atau LOGIN |
 | `SMTP_ENCRYPTION` | otomatis | `tls` = STARTTLS wajib (587), `ssl` = TLS langsung (465), `none` = tanpa enkripsi; kosong = 465 → ssl, selain itu STARTTLS bila ditawarkan |
 | `SMTP_FROM` | `SMTP_USER`, atau `Sender <noreply@sender.test>` | pengirim; Gmail/Outlook menulis ulang/menolak From yang bukan milik akun |
+| `EMAIL_RATE_PER_SEC` / `EMAIL_WORKERS` | `10` / `4` | laju & paralelisme email |
 | `EMAIL_INBOX_URL` | – | link inbox (mis. Mailpit) di UI |
+| `BOUNCE_WEBHOOK_SECRET` | – | token webhook bounce; kosong = `/webhooks/bounce` nonaktif |
+
+**WhatsApp (WAHA)**
+
+| Variabel | Default | Keterangan |
+|---|---|---|
 | `WAHA_URL` | – (mock) | URL WAHA (docker: `http://waha:3000`) |
 | `WAHA_API_KEY` / `WAHA_WEBHOOK_SECRET` | – | API key WAHA & secret HMAC webhook |
 | `WAHA_SESSION` | `default` | sesi WA bawaan |
 | `WA_MIN_DELAY_SEC` / `WA_MAX_DELAY_SEC` | `3` / `8` | jeda acak antar pesan WA |
 | `WA_DAILY_LIMIT` | `500` | batas WA per sesi per hari (bisa diubah dari UI, tersimpan di DB) |
 | `WA_GROUP_SYNC_MIN` | `5` | interval sync grup WA per sesi (menit), `0` = hanya manual |
-| `EMAIL_RATE_PER_SEC` / `EMAIL_WORKERS` | `10` / `4` | laju & paralelisme email |
-| `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
-| `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
-| `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
+
+**Callback**
+
+| Variabel | Default | Keterangan |
+|---|---|---|
 | `CALLBACK_SECRET` | – | HMAC SHA-256 untuk header `X-Sender-Signature` callback |
 | `CALLBACK_MAX_ATTEMPTS` / `CALLBACK_TIMEOUT_SEC` / `CALLBACK_WORKERS` | `8` / `10` / `2` | retry, batas waktu, dan paralelisme callback |
 | `CALLBACK_BLOCK_PRIVATE` | `true` | tolak callback ke IP loopback/privat/link-local/CGNAT (anti-SSRF); `false` hanya bila penerima callback memang di jaringan internal |
-| `AUDIT_TTL_DAYS` | `90` | umur audit log (`0` = selamanya) |
-| `BOUNCE_WEBHOOK_SECRET` | – | token webhook bounce; kosong = `/webhooks/bounce` nonaktif |
-| `TRUSTED_PROXIES` | – (compose: `nginx`) | IP/CIDR/hostname proxy yang boleh mengisi IP klien lewat `X-Real-IP`/`X-Forwarded-For` (audit log); kosong = header diabaikan |
 
 ## API
 
-Spesifikasi lengkap (OpenAPI 3): [`web/public/openapi.json`](web/public/openapi.json), disajikan di `/openapi.json`;
-dokumentasi interaktif (Scalar, tanpa CDN) di `/docs/`. Contoh di bawah memakai `BASE=http://localhost:8080`
-(lokal) atau `http://localhost:3035` (docker/nginx).
+Spesifikasi lengkap (OpenAPI 3): [`web/public/openapi.json`](web/public/openapi.json), disajikan di `/openapi.json`.
+Dokumentasi interaktif (Scalar, tanpa CDN) ada di `/docs/`. Contoh di bawah memakai `BASE=http://localhost:8080`
+(lokal) atau `http://localhost:3035` (docker/nginx). ID memakai UUID v4.
 
 ```bash
 curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: order-123" -d '{
   "channels":["wa","email"], "subject":"Pesanan {{order}} dikirim", "body":"Halo {{nama}}, {{order}} dikirim.",
   "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id","vars":{"order":"INV-123"}}]}'
 ```
+
+### API key
+
+Semua endpoint `/api/v1` memakai header `X-Api-Key`. Kelola di UI (menu **API Key**, ada tombol salin) atau lewat CLI:
+
+```bash
+sender apikey create <nama> | list | revoke <id|nama>
+```
+
+- Key baru hanya tampil sekali di CLI.
+- Salinannya disimpan terenkripsi dengan `APIKEY_SECRET` (kosong = `SESSION_SECRET`) agar bisa disalin ulang dari UI,
+  jadi **jangan ganti secret ini setelah dipakai**.
+- Key yang dicabut langsung dihapus permanen.
+
+### Endpoint
 
 | Endpoint | Keterangan |
 |---|---|
@@ -179,8 +285,8 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: ord
 | `POST /api/v1/preview` | render isi untuk satu penerima tanpa mengirim |
 | `POST /api/v1/files`, `GET /api/v1/files/limits`, `GET\|DELETE /api/v1/files/{id}`, `GET /api/v1/files/{id}/content` | lampiran |
 | `POST /api/v1/uploads`, `GET\|PATCH\|DELETE /api/v1/uploads/{id}` | unggahan bertahap (resumable) |
-| `GET /api/v1/wa/groups[/{id}]`, `POST /api/v1/wa/groups/sync` | grup WA dari cache & sync manual (lihat di bawah) |
-| `GET /api/v1/messages/{id}/callbacks`, `POST …/callbacks/retry` | riwayat & kirim ulang callback (lihat di bawah) |
+| `GET /api/v1/wa/groups[/{id}]`, `POST /api/v1/wa/groups/sync` | grup WA dari cache & sync manual |
+| `GET /api/v1/messages/{id}/callbacks`, `POST …/callbacks/retry` | riwayat & kirim ulang callback |
 | `GET\|POST /api/v1/contacts`, `GET\|PUT\|DELETE /api/v1/contacts/{id}` | kontak |
 | `GET /api/v1/contacts/tags`, `POST /api/v1/contacts/bulk`, `POST …/import`, `GET …/export` | tag, aksi massal, impor/ekspor CSV |
 | `GET\|POST /api/v1/optouts`, `DELETE /api/v1/optouts/{channel}/{address}` | daftar opt-out, blokir & izinkan lagi |
@@ -189,9 +295,10 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -H "Idempotency-Key: ord
 | `GET\|POST /unsubscribe?t=…` | opt-out penerima |
 | `GET /healthz` | health check |
 
-ID memakai UUID v4.
+## Fitur
 
 ### Template broadcast
+
 Isi pesan yang dipakai ulang, berlaku untuk WhatsApp **dan** Email sekaligus. Kelola di menu **Template** pada UI
 atau lewat API `/api/v1/templates`.
 
@@ -203,26 +310,32 @@ atau lewat API `/api/v1/templates`.
 | `format` | `text` atau `html` (email) |
 | `wa_body` | opsional, isi khusus WhatsApp (format WA `*tebal*` `_miring_` `~coret~`) |
 
-Request `POST /api/v1/messages` juga menerima `wa_session` (opsional): nama sesi WAHA yang dipakai mengirim WA, sehingga tiap aplikasi
-bisa memakai nomor WhatsApp sendiri. Kosong = sesi bawaan (`WAHA_SESSION`). Sesi yang tidak WORKING atau sudah mencapai batas harian (`WA_DAILY_LIMIT`, dihitung per sesi) hanya menahan antreannya sendiri.
-
-Bila `format` = `html` dan `wa_body` kosong, WhatsApp otomatis menerima versi teks: `<b>` → `*tebal*`, `<i>` → `_miring_`,
-`<a href=u>t</a>` → `t (u)`, `<li>` → `• `, `<br>`/`<p>` → baris baru. Email HTML juga selalu membawa versi teks.
-
 ```bash
 curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
   "template_id":"pesanan-dikirim", "channels":["wa","email"],
   "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id","vars":{"order":"INV-123"}}]}'
 ```
-Field `subject`/`body`/`format`/`wa_body` di request (bila diisi) menimpa isi template untuk broadcast itu saja.
-`POST /api/v1/preview` merender template/isi untuk satu penerima tanpa mengirim (juga melaporkan variabel yang kosong).
-Mengubah atau menghapus template tidak memengaruhi broadcast yang sudah dibuat (isi sudah dirender per delivery).
+
+- Field `subject`/`body`/`format`/`wa_body` di request (bila diisi) menimpa isi template untuk broadcast itu saja.
+- `POST /api/v1/preview` merender template/isi untuk satu penerima tanpa mengirim, dan melaporkan variabel yang kosong.
+- Mengubah atau menghapus template tidak memengaruhi broadcast yang sudah dibuat (isi sudah dirender per delivery).
+- Bila `format` = `html` dan `wa_body` kosong, WhatsApp otomatis menerima versi teks: `<b>` → `*tebal*`,
+  `<i>` → `_miring_`, `<a href=u>t</a>` → `t (u)`, `<li>` → `• `, `<br>`/`<p>` → baris baru. Email HTML juga selalu
+  membawa versi teks.
+
+**Sesi WA per aplikasi.** `POST /api/v1/messages` juga menerima `wa_session` (opsional): nama sesi WAHA yang dipakai
+mengirim WA, sehingga tiap aplikasi bisa memakai nomor WhatsApp sendiri. Kosong = sesi bawaan (`WAHA_SESSION`). Sesi
+yang tidak WORKING atau sudah mencapai batas harian (`WA_DAILY_LIMIT`, dihitung per sesi) hanya menahan antreannya
+sendiri.
 
 ### Grup WhatsApp & mention
+
 Penerima WA bisa berupa grup: isi `group` (id `120363…@g.us`, akhiran boleh dihilangkan) sebagai pengganti `phone`.
-`mentions` menyebut anggota: nomor (`0812…`, `628…`), JID (`628…@c.us`, `…@lid`), atau `all` untuk semua anggota grup.
-Token `@nomor` ditaruh di `{{mention}}` bila ada di isi, selain itu ditambahkan di akhir pesan. Mention juga bisa dipakai
-di chat pribadi. Pesan berlampiran yang memakai mention dikirim sebagai teks terpisah sebelum file (mention hanya lewat `sendText`).
+
+- `mentions` menyebut anggota: nomor (`0812…`, `628…`), JID (`628…@c.us`, `…@lid`), atau `all` untuk semua anggota grup.
+- Token `@nomor` ditaruh di `{{mention}}` bila ada di isi; bila tidak ada, token ditambahkan di akhir pesan.
+- Mention juga bisa dipakai di chat pribadi.
+- Pesan berlampiran yang memakai mention dikirim sebagai teks terpisah sebelum file (mention hanya lewat `sendText`).
 
 ```bash
 curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
@@ -231,8 +344,8 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
                 {"name":"Budi","phone":"0812345678","mentions":["0813111222"]}]}'
 ```
 
-**Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali:
-worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default **5**, `0` = hanya manual).
+**Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali.
+Worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default 5, `0` = hanya manual).
 Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: ["all"]` memakai anggota dari cache ini.
 
 | Endpoint | Keterangan |
@@ -241,18 +354,25 @@ Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: 
 | `GET /api/v1/wa/groups/{id}?session=` | detail grup beserta anggota (id untuk mention, nomor, admin) |
 | `POST /api/v1/wa/groups/sync?session=` | sync sekarang dari WAHA (maks. sekali per 15 detik per sesi) |
 
-`session` kosong = sesi bawaan. Di UI: menu **Grup WA** untuk melihat grup & anggota, sync manual, dan tombol **Kirim**
-yang membuka form broadcast dengan grup terisi. Di form broadcast, kolom nomor menerima id grup dan
-`mention=0812…;0813…` atau `mention=all`. Dalam mode mock (`WAHA_URL` kosong) tersedia beberapa grup dan satu komunitas contoh.
+`session` kosong = sesi bawaan.
 
-**Komunitas.** Item daftar grup membawa `community: true` untuk komunitas (grup induk), `parent_id`/`parent_name` untuk grup
-yang tergabung di komunitas, dan `announcement: true` untuk grup pengumuman komunitas. Status sync memuat `count` (semua item)
-dan `communities`. WhatsApp tidak menerima pesan ke komunitas itu sendiri, jadi API menolak `group` berisi id komunitas
-(400) dan menyebut id grup pengumumannya; kirim ke grup pengumuman untuk menjangkau semua anggota komunitas.
-Pesan "stop" yang dikirim di grup tidak dihitung sebagai opt-out.
+**Di UI**, menu **Grup WA** menampilkan grup & anggota, sync manual, dan tombol **Kirim** yang membuka form broadcast
+dengan grup terisi. Di form broadcast, kolom nomor menerima id grup dan `mention=0812…;0813…` atau `mention=all`.
+Dalam mode mock (`WAHA_URL` kosong) tersedia beberapa grup dan satu komunitas contoh.
+
+**Komunitas.** Item daftar grup membawa:
+
+- `community: true` untuk komunitas (grup induk);
+- `parent_id`/`parent_name` untuk grup yang tergabung di komunitas;
+- `announcement: true` untuk grup pengumuman komunitas.
+
+Status sync memuat `count` (semua item) dan `communities`. WhatsApp tidak menerima pesan ke komunitas itu sendiri, jadi
+API menolak `group` berisi id komunitas (400) dan menyebut id grup pengumumannya. Kirim ke grup pengumuman untuk
+menjangkau semua anggota komunitas. Pesan "stop" yang dikirim di grup tidak dihitung sebagai opt-out.
 
 ### Lampiran file
-Unggah dulu, lalu kirim id-nya di `attachments` (di UI: bagian **Lampiran** pada form broadcast, drag & drop).
+
+Unggah dulu, lalu kirim id-nya di `attachments`. Di UI, pakai bagian **Lampiran** pada form broadcast (drag & drop).
 
 ```bash
 # multipart
@@ -265,23 +385,34 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
   "attachments":["<id-file>"], "recipients":[{"name":"Budi","phone":"0812345678","email":"budi@contoh.id"}]}'
 ```
 
-- **WhatsApp:** teks menjadi caption file pertama (> 1024 karakter: dikirim terpisah lebih dulu). Foto JPG/PNG ≤ 16 MB
-  tampil sebagai gambar, file lain sebagai dokumen. WAHA mengunduh file dari producer lewat URL bertanda tangan
-  (`FILE_BASE_URL`), jadi file besar tidak lewat JSON/base64. Bila percobaan gagal di tengah, retry melanjutkan dari
-  bagian yang belum terkirim (`parts_sent`), tanpa mengirim ulang yang sudah masuk.
-- **File di atas batas WhatsApp** (`WA_MAX_FILE_MB`) tidak diunggah ke WhatsApp, tapi ditulis sebagai link unduhan
-  bertanda tangan di isi pesan (`📎 Unduh lampiran: nama (ukuran) + link`), berlaku `FILE_LINK_DAYS` hari. Berguna bila
-  jaringan server memutus upload besar ke server media WhatsApp, atau untuk file di atas batas WhatsApp.
-- **Batas waktu kirim file WA:** bila WAHA tidak menyelesaikan `sendFile` dalam batas waktu, delivery langsung ditandai
-  **gagal** (tidak di-retry otomatis), karena status sebenarnya tidak diketahui dan retry bisa membuat file terkirim dobel.
-  Cek chat penerima, lalu kirim ulang manual (Retry) bila memang belum masuk. WAHA yang macet perlu di-restart.
-- **Email:** dilampirkan sebagai `multipart/mixed`, ditulis streaming ke koneksi SMTP (tidak ditampung di memori).
-- **Koneksi tidak stabil:** unggahan yang terputus tidak pernah tersimpan setengah (ditolak & dibuang). Header opsional
-  `X-Content-SHA256` membuat server memverifikasi isi. Untuk file besar / jaringan jelek pakai **unggahan bertahap**
-  `/api/v1/uploads` (UI memakainya otomatis): file dikirim per potongan dengan checksum, bila putus cukup tanya
-  `GET /api/v1/uploads/{id}` lalu lanjut dari `offset` — tidak dari nol. Lihat contoh di bawah dan `/docs`.
-- **File besar:** unggahan di-stream ke disk (nginx tanpa buffer), unduhan mendukung `Range`, batas waktu kirim &
-  klaim antrean menyesuaikan ukuran lampiran. File dengan isi sama disimpan sekali (sha256).
+**WhatsApp**
+
+- Teks menjadi caption file pertama; bila lebih dari 1024 karakter, teks dikirim terpisah lebih dulu.
+- Foto JPG/PNG ≤ 16 MB tampil sebagai gambar, file lain sebagai dokumen.
+- WAHA mengunduh file dari producer lewat URL bertanda tangan (`FILE_BASE_URL`), jadi file besar tidak lewat
+  JSON/base64.
+- Bila percobaan gagal di tengah, retry melanjutkan dari bagian yang belum terkirim (`parts_sent`).
+- File di atas `WA_MAX_FILE_MB` tidak diunggah ke WhatsApp, tapi ditulis sebagai link unduhan bertanda tangan di isi
+  pesan (`📎 Unduh lampiran: nama (ukuran) + link`), berlaku `FILE_LINK_DAYS` hari. Berguna bila jaringan server
+  memutus upload besar ke server media WhatsApp, atau untuk file di atas batas WhatsApp.
+
+> [!IMPORTANT]
+> **Batas waktu kirim file WA.** Bila WAHA tidak menyelesaikan `sendFile` dalam batas waktu, delivery langsung
+> ditandai **gagal** dan tidak di-retry otomatis, karena status sebenarnya tidak diketahui dan retry bisa membuat file
+> terkirim dobel. Cek chat penerima, lalu kirim ulang manual (Retry) bila memang belum masuk. WAHA yang macet perlu
+> di-restart.
+
+**Email:** dilampirkan sebagai `multipart/mixed`, ditulis streaming ke koneksi SMTP (tidak ditampung di memori).
+
+**File besar & koneksi tidak stabil**
+
+- Unggahan di-stream ke disk (nginx tanpa buffer), unduhan mendukung `Range`, dan batas waktu kirim & klaim antrean
+  menyesuaikan ukuran lampiran. File dengan isi sama disimpan sekali (sha256).
+- Unggahan yang terputus tidak pernah tersimpan setengah (ditolak & dibuang). Header opsional `X-Content-SHA256`
+  membuat server memverifikasi isi.
+- Untuk file besar atau jaringan jelek, pakai **unggahan bertahap** `/api/v1/uploads` (UI memakainya otomatis). File
+  dikirim per potongan dengan checksum; bila putus, cukup tanya `GET /api/v1/uploads/{id}` lalu lanjut dari `offset`.
+  Lihat contoh di bawah dan `/docs`.
 
 ```bash
 # unggahan bertahap (resumable): potongan 8 MB, bisa dilanjutkan bila putus
@@ -309,10 +440,15 @@ done
 | `FILE_BASE_URL` | `PUBLIC_URL` | URL producer yang dijangkau WAHA (docker: `http://producer:8080`) |
 
 ### Kontak, tag & impor CSV
+
 Buku kontak (menu **Kontak**) menyimpan nama, nomor, email, variabel (`vars`), dan tag. Nomor/email unik per kontak.
-Broadcast ke kontak lewat field `contacts` (bisa digabung dengan `recipients`, tanpa duplikat; total tetap dibatasi
-`MAX_RECIPIENTS`). Nama, nomor, email, dan variabel kontak dipakai untuk render; alamat yang opt-out dilewati;
-`contact_id` tercatat di delivery.
+
+Broadcast ke kontak memakai field `contacts`:
+
+- Bisa digabung dengan `recipients` tanpa duplikat; total tetap dibatasi `MAX_RECIPIENTS`.
+- Nama, nomor, email, dan variabel kontak dipakai untuk render.
+- Alamat yang opt-out dilewati.
+- `contact_id` tercatat di delivery.
 
 ```bash
 curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
@@ -324,27 +460,30 @@ curl -X POST "$BASE/api/v1/contacts/import?tags=promo-des" -H "X-Api-Key: $KEY" 
   --data-binary $'nama,nomor,email,tags,kode\nBudi,0812345678,budi@contoh.id,pelanggan|vip,A1\n'
 ```
 
-Impor memperbarui kontak yang sudah ada (cocok nomor lalu email): field yang diisi menimpa, variabel digabung, tag
-ditambah. Baris tidak valid dilewati dan dilaporkan per baris (`?dry_run=true` = periksa saja). Ekspor
-`GET /api/v1/contacts/export?tag=…` menghasilkan CSV yang bisa diimpor ulang.
+**Impor** memperbarui kontak yang sudah ada (cocok nomor lalu email): field yang diisi menimpa, variabel digabung, tag
+ditambah. Baris tidak valid dilewati dan dilaporkan per baris (`?dry_run=true` = periksa saja).
+**Ekspor** `GET /api/v1/contacts/export?tag=…` menghasilkan CSV yang bisa diimpor ulang.
 
-Tanpa menyimpan kontak, form **Buat broadcast** juga bisa langsung mengimpor CSV penerima (tombol **Impor CSV** atau
-seret file ke kotak penerima). File dibaca di browser: header `nama`/`nomor`/`email` (juga `grup`, `mention`) dikenali,
-kolom lain menjadi variabel, lalu barisnya dimasukkan ke kotak penerima untuk diperiksa dan diedit sebelum dikirim.
+**Impor CSV langsung di form broadcast.** Tanpa menyimpan kontak, form **Buat broadcast** bisa mengimpor CSV penerima
+(tombol **Impor CSV** atau seret file ke kotak penerima). File dibaca di browser: header `nama`/`nomor`/`email` (juga
+`grup`, `mention`) dikenali, kolom lain menjadi variabel, lalu barisnya dimasukkan ke kotak penerima untuk diperiksa
+dan diedit sebelum dikirim.
 
 ### Callback status (`callback_url`)
-Isi `callback_url` (http/https) di `POST /api/v1/messages`; worker mengirim `POST` JSON setiap status berubah:
-`delivery.sent|delivered|read|failed|skipped|bounced` dan status akhir broadcast `message.completed|partial|cancelled`
-(dengan `counts`). Header: `X-Sender-Event`, `X-Sender-Callback-Id` (unik, untuk dedupe), `X-Sender-Timestamp`, dan bila
-`CALLBACK_SECRET` diisi `X-Sender-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`.
 
-Balasan 2xx = sukses; selain itu di-retry (10 dtk, 20 dtk, … maks 1 jam) sampai `CALLBACK_MAX_ATTEMPTS`, `410` langsung
-berhenti, redirect tidak diikuti. Event satu broadcast dikirim berurutan sesuai waktu dibuat (event berikutnya menunggu yang
-sebelumnya sukses atau gagal permanen); broadcast berbeda dikirim paralel. Event yang gagal permanen lalu dikirim
-ulang manual bisa datang terlambat, jadi tetap bandingkan `timestamp`. Riwayat per broadcast di
-`GET /api/v1/messages/{id}/callbacks` dan di halaman detail broadcast (tombol kirim ulang yang gagal).
-Callback ke alamat loopback/privat ditolak secara default (`CALLBACK_BLOCK_PRIVATE=true`), supaya pemegang API key tidak
-bisa memakai worker untuk menjangkau layanan internal (WAHA, jaringan docker).
+Isi `callback_url` (http/https) di `POST /api/v1/messages`; worker mengirim `POST` JSON setiap status berubah.
+
+**Event**
+
+- Per delivery: `delivery.sent|delivered|read|failed|skipped|bounced`.
+- Status akhir broadcast (dengan `counts`): `message.completed|partial|cancelled`.
+
+**Header**
+
+- `X-Sender-Event`
+- `X-Sender-Callback-Id` (unik, untuk dedupe)
+- `X-Sender-Timestamp`
+- `X-Sender-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + "." + body))`, bila `CALLBACK_SECRET` diisi
 
 ```python
 # verifikasi di sisi klien
@@ -352,27 +491,58 @@ sig = "sha256=" + hmac.new(SECRET, ts.encode() + b"." + body, hashlib.sha256).he
 ok = hmac.compare_digest(sig, request.headers["X-Sender-Signature"])
 ```
 
-### Bounce email
-- **Langsung saat kirim:** server penerima menolak alamat di `RCPT TO` (550/551/553 atau status `5.1.x`, bukan
-  kebijakan/spam `5.7.x`) → delivery `failed` dengan `bounce: hard`.
-- **Asinkron (DSN):** `POST /webhooks/bounce` dengan header `X-Webhook-Token: $BOUNCE_WEBHOOK_SECRET` (atau `Authorization: Bearer …` / Basic auth dengan password = token; `?token=` tidak diterima karena tercatat di access log).
-  Body JSON `{"email","type":"hard|soft","reason","message_id"}` (atau array), atau email bounce mentah
-  (`multipart/report`), mis. dari mailbox Return-Path lewat pipe:
-  `curl -s -H "X-Webhook-Token: $T" -H 'Content-Type: message/rfc822' --data-binary @- http://producer:8080/webhooks/bounce`.
-  Delivery dicocokkan lewat Message-ID, atau email terbaru ke alamat itu dalam 30 hari. Di docker `/webhooks/` diblokir
-  nginx, jadi panggil producer dari jaringan internal.
+**Retry & urutan**
 
-Hard bounce: alamat otomatis masuk opt-out (`reason: bounce`), antrean ke alamat itu dilewati, dan callback
-`delivery.bounced` dikirim. Soft bounce hanya dicatat. Daftar & hapus opt-out: menu **Kontak → Opt-out** atau
-`/api/v1/optouts` (alasan: `unsubscribe`, `stop`, `bounce`, `manual`).
+- Balasan 2xx = sukses. Selain itu di-retry (10 dtk, 20 dtk, … maks 1 jam) sampai `CALLBACK_MAX_ATTEMPTS`.
+- `410` langsung berhenti; redirect tidak diikuti.
+- Event satu broadcast dikirim berurutan sesuai waktu dibuat: event berikutnya menunggu yang sebelumnya sukses atau
+  gagal permanen. Broadcast berbeda dikirim paralel.
+- Event yang gagal permanen lalu dikirim ulang manual bisa datang terlambat, jadi tetap bandingkan `timestamp`.
+- Riwayat per broadcast ada di `GET /api/v1/messages/{id}/callbacks` dan di halaman detail broadcast (tombol kirim
+  ulang yang gagal).
+
+**Keamanan.** Callback ke alamat loopback/privat ditolak secara default (`CALLBACK_BLOCK_PRIVATE=true`), supaya
+pemegang API key tidak bisa memakai worker untuk menjangkau layanan internal (WAHA, jaringan docker).
+
+### Bounce email
+
+**Langsung saat kirim.** Bila server penerima menolak alamat di `RCPT TO` (550/551/553 atau status `5.1.x`, bukan
+kebijakan/spam `5.7.x`), delivery menjadi `failed` dengan `bounce: hard`.
+
+**Asinkron (DSN)** lewat `POST /webhooks/bounce`:
+
+- Autentikasi: header `X-Webhook-Token: $BOUNCE_WEBHOOK_SECRET`, atau `Authorization: Bearer …`, atau Basic auth
+  dengan password = token. `?token=` tidak diterima karena tercatat di access log.
+- Body: JSON `{"email","type":"hard|soft","reason","message_id"}` (atau array), atau email bounce mentah
+  (`multipart/report`), mis. dari mailbox Return-Path lewat pipe:
+
+  ```bash
+  curl -s -H "X-Webhook-Token: $T" -H 'Content-Type: message/rfc822' --data-binary @- http://producer:8080/webhooks/bounce
+  ```
+
+- Delivery dicocokkan lewat Message-ID, atau email terbaru ke alamat itu dalam 30 hari.
+- Di docker `/webhooks/` diblokir nginx, jadi panggil producer dari jaringan internal.
+
+**Akibatnya:** hard bounce membuat alamat otomatis masuk opt-out (`reason: bounce`), antrean ke alamat itu dilewati,
+dan callback `delivery.bounced` dikirim. Soft bounce hanya dicatat.
+
+Daftar & hapus opt-out ada di menu **Kontak → Opt-out** atau `/api/v1/optouts` (alasan: `unsubscribe`, `stop`,
+`bounce`, `manual`).
 
 ### Audit log
-Menu **Audit** (khusus operator UI, `GET /api/ui/audit`) mencatat siapa melakukan apa: login (berhasil/gagal), buat/
-batal/retry broadcast, template, API key (buat/cabut/salin), kontak & impor, opt-out (manual, unsubscribe, STOP,
-bounce), pengaturan, sesi WAHA, tes kirim, dan sync grup — beserta sumber (UI/API/publik/sistem), target, detail, dan
-IP (`X-Real-IP`/`X-Forwarded-For` hanya dipercaya dari proxy di `TRUSTED_PROXIES`). Disimpan `AUDIT_TTL_DAYS` hari (default 90).
+
+Menu **Audit** (khusus operator UI, `GET /api/ui/audit`) mencatat siapa melakukan apa:
+
+- login (berhasil/gagal);
+- buat/batal/retry broadcast, template, API key (buat/cabut/salin);
+- kontak & impor, opt-out (manual, unsubscribe, STOP, bounce);
+- pengaturan, sesi WAHA, tes kirim, dan sync grup.
+
+Tiap entri menyimpan sumber (UI/API/publik/sistem), target, detail, dan IP. IP dari `X-Real-IP`/`X-Forwarded-For`
+hanya dipercaya dari proxy di `TRUSTED_PROXIES`. Entri disimpan `AUDIT_TTL_DAYS` hari (default 90).
 
 ### Riwayat & retensi
+
 `GET /api/v1/messages` mengembalikan 25 broadcast per halaman (`limit` maks 200, `offset`), dengan filter:
 
 | Parameter | Contoh | Keterangan |
@@ -380,14 +550,19 @@ IP (`X-Real-IP`/`X-Forwarded-For` hanya dipercaya dari proxy di `TRUSTED_PROXIES
 | `status` | `completed,partial` | satu/lebih: `scheduled`, `processing`, `completed`, `partial`, `cancelled` |
 | `from` / `to` | `2026-12-01` atau `2026-12-01T00:00:00+07:00` | rentang waktu dibuat; `to` berupa tanggal = sampai akhir hari itu |
 
-Respons: `items`, `total` (sesuai filter), `status_counts` (jumlah per status dalam rentang waktu yang sama),
-`retention_days`. Di UI (Riwayat): chip status, pilihan rentang (hari ini / 7 / 30 hari / tanggal khusus),
-pagination bernomor; filter tersimpan di URL.
+Respons berisi `items`, `total` (sesuai filter), `status_counts` (jumlah per status dalam rentang waktu yang sama),
+dan `retention_days`. Di UI (Riwayat) tersedia chip status, pilihan rentang (hari ini / 7 / 30 hari / tanggal khusus),
+dan pagination bernomor; filter tersimpan di URL.
 
 **Worker retensi** menghapus broadcast yang sudah selesai (`completed`/`partial`/`cancelled`) dan lebih tua dari
-`MESSAGE_TTL_DAYS` (default **7**, `0` = simpan selamanya) beserta delivery, event, dan lampirannya; berjalan tiap
-`RETENTION_INTERVAL_MIN` menit (default 60), per batch 500. Broadcast terjadwal/diproses tidak pernah dihapus.
-Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal `MESSAGE_TTL_DAYS`.
+`MESSAGE_TTL_DAYS`, beserta delivery, event, dan lampirannya. Hapus berjalan per batch 500. Broadcast
+terjadwal/diproses tidak pernah dihapus. Link unduhan lampiran WA (`FILE_LINK_DAYS`) otomatis dibatasi maksimal
+`MESSAGE_TTL_DAYS`.
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `MESSAGE_TTL_DAYS` | 7 | umur broadcast selesai sebelum dihapus (`0` = simpan selamanya) |
+| `RETENTION_INTERVAL_MIN` | 60 | interval worker retensi (menit) |
 
 ## UI admin
 
