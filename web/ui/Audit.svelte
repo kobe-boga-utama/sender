@@ -1,5 +1,6 @@
 <script>
   // Audit log: siapa melakukan apa dan kapan (operator UI, aplikasi lewat API key, publik, sistem).
+  // Halaman & filter disimpan di URL (#/audit?page=2&action=apikey.&source=ui&q=…) agar bertahan saat refresh.
   import { onMount } from 'svelte'
   import { api, fmtTime } from './api.js'
   import Icon from './Icon.svelte'
@@ -36,18 +37,31 @@
   let total = $state(0)
   let actions = $state([])
   let retention = $state(0)
-  let action = $state('')
-  let source = $state('')
-  let q = $state('')
-  let offset = $state(0)
+  const qs = new URLSearchParams(location.hash.split('?')[1] ?? '')
+  let page = $state(Math.max(1, +qs.get('page') || 1))
+  let action = $state(qs.get('action') ?? '')
+  let source = $state(SOURCES[qs.get('source')] ? qs.get('source') : '')
+  let q = $state(qs.get('q') ?? '')
   let loaded = $state(false)
   let error = $state('')
   let open = $state(null)
 
+  const pages = $derived(Math.max(1, Math.ceil(total / PAGE)))
+
+  function syncUrl() {
+    const p = new URLSearchParams()
+    if (page > 1) p.set('page', page)
+    if (action) p.set('action', action)
+    if (source) p.set('source', source)
+    if (q.trim()) p.set('q', q.trim())
+    const h = p.toString()
+    history.replaceState(null, '', '#/audit' + (h ? '?' + h : ''))
+  }
+
   let seq = 0
   async function load() {
     const my = ++seq
-    const p = new URLSearchParams({ limit: PAGE, offset })
+    const p = new URLSearchParams({ limit: PAGE, offset: (page - 1) * PAGE })
     if (action) p.set('action', action)
     if (source) p.set('source', source)
     if (q.trim()) p.set('q', q.trim())
@@ -59,20 +73,45 @@
       actions = r.actions ?? []
       retention = r.retention_days ?? 0
       error = ''
+      // halaman melebihi jumlah halaman (mis. catatan lama terhapus retensi): mundur ke halaman terakhir
+      if (page > 1 && items.length === 0 && total > 0) {
+        page = Math.ceil(total / PAGE)
+        syncUrl()
+        return load()
+      }
     } catch (e) {
-      error = e.message
+      if (my === seq) error = e.message
     }
-    loaded = true
+    if (my === seq) loaded = true
   }
   onMount(load)
+  // ubah filter → kembali ke halaman 1
   let t
   const reload = () => {
     clearTimeout(t)
     t = setTimeout(() => {
-      offset = 0
+      page = 1
+      open = null
+      syncUrl()
       load()
     }, 200)
   }
+  function go(p) {
+    page = Math.min(Math.max(1, p), pages)
+    open = null
+    syncUrl()
+    load()
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+  // nomor halaman ringkas: 1 … 4 5 [6] 7 8 … 20
+  const pageList = $derived.by(() => {
+    const out = []
+    for (let p = 1; p <= pages; p++) {
+      if (p === 1 || p === pages || Math.abs(p - page) <= 2) out.push(p)
+      else if (out.at(-1) !== '…') out.push('…')
+    }
+    return out
+  })
   // grup aksi (prefiks) untuk filter: "apikey." mencakup create/revoke/reveal
   const groups = $derived([...new Set(actions.filter((a) => a.includes('.')).map((a) => a.split('.')[0] + '.'))])
   const actionOptions = $derived([
@@ -171,12 +210,22 @@
   {/if}
 </div>
 
-{#if total > PAGE}
-  <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
-    <span class="tabular-nums">{offset + 1}–{Math.min(offset + PAGE, total)} dari {total}</span>
-    <div class="flex gap-2">
-      <button disabled={offset === 0} onclick={() => { offset -= PAGE; load() }} class="btn btn-secondary">Sebelumnya</button>
-      <button disabled={offset + PAGE >= total} onclick={() => { offset += PAGE; load() }} class="btn btn-secondary">Berikutnya</button>
-    </div>
-  </div>
+{#if total > 0}
+  <nav class="mt-4 flex items-center justify-between gap-3 text-sm text-ink-2" aria-label="Halaman">
+    <span class="tabular-nums"><span class="max-sm:hidden">{(page - 1) * PAGE + 1}–{Math.min(page * PAGE, total)} dari {total}</span><span class="sm:hidden">Hal. {page} dari {pages}</span></span>
+    {#if pages > 1}
+      <div class="flex items-center gap-1">
+        <button disabled={page === 1} onclick={() => go(page - 1)} class="btn btn-secondary px-2.5" aria-label="Halaman sebelumnya"><Icon name="back" size={14} /></button>
+        {#each pageList as p}
+          {#if p === '…'}
+            <span class="px-1.5 text-ink-3 max-sm:hidden">…</span>
+          {:else}
+            <button onclick={() => go(p)} aria-current={p === page ? 'page' : undefined}
+              class="btn min-w-9 px-2.5 tabular-nums max-sm:hidden {p === page ? 'border border-ink-3 bg-surface-3 text-ink' : 'btn-secondary'}">{p}</button>
+          {/if}
+        {/each}
+        <button disabled={page === pages} onclick={() => go(page + 1)} class="btn btn-secondary px-2.5" aria-label="Halaman berikutnya"><span class="inline-block rotate-180"><Icon name="back" size={14} /></span></button>
+      </div>
+    {/if}
+  </nav>
 {/if}

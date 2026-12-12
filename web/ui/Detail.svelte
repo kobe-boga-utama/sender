@@ -5,6 +5,7 @@
   import Badge from './Badge.svelte'
   import Summary from './Summary.svelte'
   import Icon from './Icon.svelte'
+  import SelectMenu from './SelectMenu.svelte'
   import { fmtSize, fileExt } from './format.js'
 
   let { id } = $props()
@@ -61,6 +62,18 @@
     read: 'text-emerald-300', delivered: 'text-emerald-300',
     sent: 'text-ink', failed: 'text-red-300', skipped: 'text-amber-300',
   }
+  const DOT = { read: 'bg-emerald-400', delivered: 'bg-emerald-400', failed: 'bg-red-400', skipped: 'bg-amber-400' }
+  const statusOptions = $derived([
+    { value: '', label: 'Semua status' },
+    { divider: true },
+    ...BAR_ORDER.map((s) => ({ value: s, label: s, dot: DOT[s], hint: String(totals[s] ?? 0) })),
+  ])
+  const channelOptions = [
+    { value: '', label: 'Semua channel' },
+    { divider: true },
+    { value: 'wa', label: 'WhatsApp' },
+    { value: 'email', label: 'Email' },
+  ]
 
   onMount(() => {
     load()
@@ -165,15 +178,12 @@
 
   <div class="mt-6 mb-3 flex flex-wrap items-center gap-2">
     <h2 class="mr-2 w-full text-sm font-medium sm:w-auto">Penerima <span class="font-normal text-ink-3 tabular-nums">{total}</span></h2>
-    <label class="sr-only" for="f-status">Filter status</label>
-    <select id="f-status" bind:value={status} onchange={() => { offset = 0; load() }} class="input w-auto flex-1 py-1.5 sm:flex-none">
-      <option value="">Semua status</option>
-      {#each BAR_ORDER as s}<option>{s}</option>{/each}
-    </select>
-    <label class="sr-only" for="f-channel">Filter kanal</label>
-    <select id="f-channel" bind:value={channel} onchange={() => { offset = 0; load() }} class="input w-auto flex-1 py-1.5 sm:flex-none">
-      <option value="">Semua channel</option><option value="wa">WhatsApp</option><option value="email">Email</option>
-    </select>
+    <div class="min-w-0 flex-1 sm:flex-none">
+      <SelectMenu label="Filter status" options={statusOptions} value={status} onchange={(v) => { status = v; offset = 0; load() }} />
+    </div>
+    <div class="min-w-0 flex-1 sm:flex-none">
+      <SelectMenu label="Filter kanal" align="right" options={channelOptions} value={channel} onchange={(v) => { channel = v; offset = 0; load() }} />
+    </div>
   </div>
 
   <!-- ponsel: satu blok per penerima -->

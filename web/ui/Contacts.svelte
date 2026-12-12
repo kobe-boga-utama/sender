@@ -4,6 +4,7 @@
   import { api, ApiError, fmtTime } from './api.js'
   import { confirmDialog, promptDialog } from './dialog.svelte.js'
   import Icon from './Icon.svelte'
+  import SelectMenu from './SelectMenu.svelte'
   import Modal from './Modal.svelte'
   import OptOuts from './OptOuts.svelte'
 
@@ -223,10 +224,10 @@
         </button>
       {/each}
       {#if tags.length > 1}
-        <select class="input ml-1 w-auto py-1 text-xs" bind:value={match} onchange={() => { offset = 0; load() }} aria-label="Mode tag">
-          <option value="any">punya salah satu tag</option>
-          <option value="all">punya semua tag</option>
-        </select>
+        <div class="ml-1">
+          <SelectMenu label="Mode tag" options={[{ value: 'any', label: 'punya salah satu tag' }, { value: 'all', label: 'punya semua tag' }]}
+            value={match} onchange={(v) => { match = v; offset = 0; load() }} />
+        </div>
       {/if}
       {#if tags.length}
         <button class="act ml-1 min-h-8 text-xs" onclick={() => { tags = []; offset = 0; load() }}>Hapus filter</button>
