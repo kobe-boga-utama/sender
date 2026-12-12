@@ -22,7 +22,7 @@
       aria-label={label}
       title={label}
       onclick={() => pick(val)}
-      class="grid size-7 cursor-pointer place-items-center rounded-md transition {theme === val ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'}"
+      class="grid size-7 cursor-pointer pointer-coarse:size-11 place-items-center rounded-md transition {theme === val ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'}"
     ><Icon name={icon} size={15} /></button>
   {/each}
 </div>

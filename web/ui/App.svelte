@@ -52,7 +52,7 @@
   }
 
   const nav = (active) =>
-    `rounded-lg px-2.5 py-1 text-sm font-medium transition ${active ? 'bg-surface-2 text-ink' : 'text-ink-2 hover:text-ink'}`
+    `inline-flex pointer-coarse:min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-medium whitespace-nowrap transition xl:px-2.5 xl:py-1 ${active ? 'bg-surface-2 text-ink' : 'text-ink-2 hover:text-ink'}`
 </script>
 
 {#if !ready}
@@ -64,13 +64,13 @@
     <Login onlogin={() => (route.page === 'login' && history.replaceState(null, '', '#/'), location.reload())} />
   {/if}
 {:else}
-  <header class="sticky top-0 z-10 border-b border-line bg-surface/80 backdrop-blur">
+  <header class="z-10 xl:sticky xl:top-0 border-b border-line bg-surface/80 backdrop-blur">
     <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5">
-      <a href="#/" class="mr-2 flex items-center gap-2.5">
+      <a href="#/" class="mr-2 flex pointer-coarse:min-h-11 items-center gap-2.5" aria-label="Sender, beranda">
         <span class="grid size-7 place-items-center rounded-lg bg-brand text-brand-ink shadow-sm"><Icon name="send" size={16} /></span>
-        <span class="text-[15px] font-semibold tracking-tight">Sender</span>
+        <span class="text-[15px] font-semibold tracking-tight max-[26rem]:hidden">Sender</span>
       </a>
-      <nav class="flex items-center gap-1">
+      <nav class="order-last -mx-1 flex w-full items-center gap-1 overflow-x-auto px-1 xl:order-none xl:mx-0 xl:w-auto xl:overflow-visible xl:px-0" aria-label="Menu utama">
         <a href="#/" class={nav(route.page === 'home')}>Layanan</a>
         <a href="#/history" class={nav(route.page === 'list' || route.page === 'detail')}>Riwayat</a>
         <a href="#/templates" class={nav(route.page === 'templates' || route.page === 'template')}>Template</a>
@@ -81,10 +81,10 @@
         <a href="/docs/" target="_blank" rel="noopener" class={nav(false)}>API Docs</a>
       </nav>
       <div class="ml-auto flex items-center gap-2">
-        <a href="#/new" class="btn btn-primary"><Icon name="plus" size={15} />Buat broadcast</a>
+        <a href="#/new" class="btn btn-primary" aria-label="Buat broadcast"><Icon name="plus" size={15} /><span class="max-[26rem]:hidden">Buat broadcast</span></a>
         <ThemeToggle />
-        <div class="flex items-center gap-2 border-l border-line pl-3">
-          <span class="grid size-7 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand uppercase" title={user}>{user[0]}</span>
+        <div class="flex items-center gap-2 sm:border-l sm:border-line sm:pl-3">
+          <span class="hidden size-7 place-items-center rounded-full bg-brand-soft sm:grid text-xs font-semibold text-brand uppercase" title={user}>{user[0]}</span>
           <button onclick={logout} class="btn btn-ghost px-2 py-1.5" title="Keluar" aria-label="Keluar"><Icon name="logout" size={15} /></button>
         </div>
       </div>

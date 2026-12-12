@@ -136,7 +136,7 @@
   {#if filtered}
     <button type="button" onclick={clearFilters} class="btn btn-ghost px-2 py-1 text-xs"><Icon name="x" size={13} />Reset</button>
   {/if}
-  <span class="ml-auto inline-flex items-center gap-1.5 text-xs text-ink-3" title={retention ? `Broadcast selesai disimpan ${retention} hari, lalu dihapus otomatis` : ''}><span class="size-1.5 animate-pulse rounded-full bg-emerald-500"></span>Live{#if retention} · simpan {retention} hari{/if}</span>
+  <span class="ml-auto inline-flex items-center gap-1.5 text-xs text-ink-3" title={retention ? `Broadcast selesai disimpan ${retention} hari, lalu dihapus otomatis` : ''}><span class="size-1.5 rounded-full bg-emerald-500"></span>Live{#if retention} · simpan {retention} hari{/if}</span>
 </div>
 {#if rangeInvalid}<p class="mb-3 text-xs text-red-600 dark:text-red-400">Tanggal awal harus sebelum atau sama dengan tanggal akhir.</p>{/if}
 
@@ -146,16 +146,20 @@
   {#if items.length}
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
-        <thead class="bg-surface-2/60"><tr><th class="th">Pesan</th><th class="th">Status</th><th class="th">Progres</th><th class="th">Dibuat</th></tr></thead>
+        <thead class="bg-surface-2/60"><tr><th class="th">Pesan</th><th class="th">Status</th><th class="th hidden md:table-cell">Progres</th><th class="th hidden md:table-cell">Dibuat</th></tr></thead>
         <tbody class="divide-y divide-line">
           {#each items as m (m.id)}
             <tr class="transition hover:bg-surface-2/50">
               <td class="td max-w-sm">
                 <a href="#/m/{m.id}" class="block truncate font-medium hover:text-brand" title="{m.source === 'ui' ? 'UI' : 'API'} · {m.created_by || '—'} · {m.id}">{m.subject || m.body || m.wa_body || '(lampiran saja)'}</a>
+                <div class="mt-1 space-y-1 md:hidden">
+                  <span class="block text-xs text-ink-2">{fmtTime(m.created_at)}</span>
+                  <Summary counts={m.counts} compact />
+                </div>
               </td>
               <td class="td"><Badge status={m.status} /></td>
-              <td class="td"><Summary counts={m.counts} compact /></td>
-              <td class="td text-xs whitespace-nowrap text-ink-2">{fmtTime(m.created_at)}</td>
+              <td class="td hidden md:table-cell"><Summary counts={m.counts} compact /></td>
+              <td class="td hidden text-xs whitespace-nowrap text-ink-2 md:table-cell">{fmtTime(m.created_at)}</td>
             </tr>
           {/each}
         </tbody>

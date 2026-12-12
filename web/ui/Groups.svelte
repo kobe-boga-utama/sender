@@ -187,7 +187,7 @@
   const mentionParam = $derived(allPicked ? 'all' : [...picked].join(';'))
 </script>
 
-<div class="mb-4 flex items-end justify-between gap-4">
+<div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
   <div class="min-w-0 flex-1">
     <h1 class="text-xl font-semibold tracking-tight">Grup WhatsApp</h1>
     <p class="mt-1 text-sm text-ink-2">
@@ -195,7 +195,7 @@
       otomatis{data?.auto_sync_minutes ? ` tiap ${data.auto_sync_minutes} menit` : ''}; klien API membaca dari cache ini, tidak langsung ke WAHA.
     </p>
   </div>
-  <button onclick={sync} disabled={syncing || !cur} class="btn btn-primary shrink-0">
+  <button onclick={sync} disabled={syncing || !cur} class="btn btn-primary shrink-0 self-start">
     <Icon name="refresh" size={15} />{syncing ? 'Menyinkronkan…' : `Sync ${cur || ''}`}
   </button>
 </div>

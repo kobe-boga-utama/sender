@@ -324,7 +324,7 @@
 </div>
 
 <form onsubmit={submit} class="grid items-start gap-5 lg:grid-cols-12">
-  <div class="space-y-5 lg:col-span-7">
+  <div class="min-w-0 space-y-5 lg:col-span-7">
     <!-- 1. kanal -->
     <section class="card p-5">
       <h2 class="mb-3 flex items-center gap-2.5 text-sm font-semibold"><span class={step(1)}>1</span>Kanal</h2>
@@ -523,7 +523,7 @@
   </div>
 
   <!-- samping -->
-  <aside class="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+  <aside class="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-5">
     <MessagePreview result={preview} bind:view {wa} {email} attachments={attachments.filter((a) => a.status !== 'error')} captionMax={limits?.wa_caption_max ?? 1024} linkOver={limits?.wa_file_as_link ? limits.wa_max_file_bytes : Infinity} linkBase={limits?.public_url} name={current?.name || (parsed.length ? '' : 'Budi Santoso')} to={current?.email} loading={previewing}>
       {#snippet header()}
         <div class="flex items-center gap-2 text-xs">

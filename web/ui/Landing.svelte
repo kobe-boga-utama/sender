@@ -128,22 +128,17 @@
 
   <!-- Hero -->
   <section class="relative">
-    <div class="blob blob-a"></div>
-    <div class="blob blob-b"></div>
-    <div class="blob blob-c"></div>
-
     <div class="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pt-14 pb-10 lg:grid-cols-[1.25fr_1fr] lg:pt-20">
       <div use:reveal>
-        <span class="inline-flex items-center rounded-full border border-line bg-surface/70 px-3.5 py-1.5 text-[13px] text-ink-2 backdrop-blur">WhatsApp · Email · REST API</span>
-        <h1 class="mt-6 text-[2.6rem] leading-[1.05] font-extrabold tracking-[-0.035em] sm:text-6xl">
-          Satu pintu untuk<br /><span class="grad-text">semua broadcast</span>
+        <h1 class="text-[2.6rem] leading-[1.05] font-extrabold tracking-[-0.035em] sm:text-6xl">
+          Satu pintu untuk<br /><span class="text-brand">semua broadcast</span>
         </h1>
         <p class="mt-6 max-w-xl text-lg leading-relaxed text-ink-2">
           Kirim notifikasi WhatsApp dan Email ke ribuan penerima dari satu dashboard atau satu panggilan API. Antrean, retry, template, dan riwayat pengiriman terurus otomatis.
         </p>
         <div class="mt-8 flex flex-wrap gap-3">
           <a href="#/login" class="inline-flex items-center gap-2 rounded-xl bg-ink px-5 py-3 font-semibold text-surface shadow-sm transition hover:opacity-90">Masuk ke Sender <Icon name="arrow" size={16} /></a>
-          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface/70 px-5 py-3 font-semibold backdrop-blur transition hover:bg-surface-2"><Icon name="download" size={16} /> Download {tag}</a>
+          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-line bg-surface/70 px-5 py-3 font-semibold transition hover:bg-surface-2"><Icon name="download" size={16} /> Download {tag}</a>
         </div>
         <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-2">
           <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 transition hover:text-ink"><Icon name="github" size={15} />Star di GitHub{#if stars !== null}<span class="inline-flex items-center gap-0.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tabular-nums"><Icon name="star" size={11} />{fmtStars(stars)}</span>{/if}</a>
@@ -156,7 +151,7 @@
 
       <!-- cuplikan: chat WA + email + status antrean -->
       <div use:reveal={150} class="relative mx-auto hidden w-full max-w-sm lg:block" aria-hidden="true">
-        <div class="float-a rounded-2xl border border-line bg-surface/90 p-4 shadow-xl backdrop-blur">
+        <div class="rounded-2xl border border-line bg-surface/90 p-4 shadow-sm">
           <div class="flex items-center gap-2 text-xs text-ink-3">
             <span class="grid size-6 place-items-center rounded-full bg-emerald-500/15 text-emerald-600"><Icon name="chat" size={13} /></span>
             WhatsApp · Mitra Jawa Timur
@@ -166,7 +161,7 @@
             <span class="mt-1 block text-right text-[11px] text-ink-3">09:41 <span class="text-sky-500">✓✓</span></span>
           </div>
         </div>
-        <div class="float-b relative -mt-2 ml-10 rounded-2xl border border-line bg-surface/90 p-4 shadow-xl backdrop-blur">
+        <div class="relative -mt-2 ml-10 rounded-2xl border border-line bg-surface/90 p-4 shadow-sm">
           <div class="flex items-center gap-2 text-xs text-ink-3">
             <span class="grid size-6 place-items-center rounded-full bg-blue-500/15 text-blue-600"><Icon name="mail" size={13} /></span>
             Email · Laporan Bulanan
@@ -178,7 +173,7 @@
           </div>
           <div class="mt-3 flex items-center gap-1.5 text-[11px] text-ink-3"><Icon name="clip" size={12} /> laporan-november.pdf</div>
         </div>
-        <div class="float-a absolute -bottom-8 -left-8 flex items-center gap-3 rounded-2xl border border-line bg-surface/95 px-4 py-3 shadow-xl backdrop-blur" style="animation-delay: -3s">
+        <div class="absolute -bottom-8 -left-8 flex items-center gap-3 rounded-2xl border border-line bg-surface/95 px-4 py-3 shadow-sm">
           <span class="grid size-9 place-items-center rounded-xl bg-emerald-600 text-white"><Icon name="check" size={18} /></span>
           <span>
             <span class="block text-lg leading-none font-bold tabular-nums">1.248</span>
@@ -392,15 +387,14 @@
   <!-- CTA -->
   <section class="px-5 pb-20">
     <div use:reveal class="cta relative mx-auto max-w-6xl overflow-hidden rounded-3xl px-6 py-16 text-center text-white sm:py-20">
-      <div class="cta-grid"></div>
       <div class="relative">
         <span class="logo mx-auto grid size-16 place-items-center rounded-2xl text-white shadow-lg ring-4 ring-white/20"><Icon name="send" size={30} /></span>
         <h2 class="mt-6 text-4xl font-extrabold tracking-[-0.03em] sm:text-5xl">Siap kirim broadcast pertama?</h2>
         <p class="mx-auto mt-4 max-w-xl text-lg text-white/80">Masuk ke dashboard, atau unduh Sender dan pasang di server Anda sendiri. Gratis dan open source.</p>
         <div class="mt-8 flex flex-wrap justify-center gap-3">
           <a href="#/login" class="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3 font-semibold text-indigo-900 shadow transition hover:bg-white/90">Masuk ke Sender <Icon name="arrow" size={16} /></a>
-          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold backdrop-blur transition hover:bg-white/20"><Icon name="download" size={16} /> Download {tag}</a>
-          <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold backdrop-blur transition hover:bg-white/20"><Icon name="github" size={16} /> Star{#if stars !== null}<span class="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-2 py-0.5 text-xs tabular-nums"><Icon name="star" size={11} />{fmtStars(stars)}</span>{/if}</a>
+          <a href={RELEASES} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold transition hover:bg-white/20"><Icon name="download" size={16} /> Download {tag}</a>
+          <a href={GH} target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 py-3 font-semibold transition hover:bg-white/20"><Icon name="github" size={16} /> Star{#if stars !== null}<span class="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-2 py-0.5 text-xs tabular-nums"><Icon name="star" size={11} />{fmtStars(stars)}</span>{/if}</a>
         </div>
         <div class="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-white/80">
           {#each ['WhatsApp & Email', 'Open source Apache-2.0', 'Self-hosted'] as t}
@@ -450,21 +444,8 @@
 
 <style>
   .landing { font-feature-settings: 'cv11', 'ss01'; }
-  .logo { background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%); }
-  .progress { background: linear-gradient(90deg, #4f46e5, #7c3aed, #db2777); transition: transform 0.1s linear; }
-  .grad-text {
-    background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 45%, #db2777 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-  :global(.dark) .grad-text { background-image: linear-gradient(90deg, #818cf8 0%, #c084fc 45%, #f472b6 100%); }
-
-  .blob { position: absolute; border-radius: 9999px; filter: blur(90px); pointer-events: none; opacity: 0.45; }
-  .blob-a { width: 34rem; height: 34rem; top: -12rem; right: -8rem; background: #f9a8d4; }
-  .blob-b { width: 30rem; height: 30rem; top: 8rem; left: 38%; background: #93c5fd; opacity: 0.4; }
-  .blob-c { width: 26rem; height: 26rem; top: 14rem; left: -12rem; background: #c4b5fd; }
-  :global(.dark) .blob { opacity: 0.18; }
+  .logo { background: #4f46e5; }
+  .progress { background: var(--brand); transition: transform 0.1s linear; }
 
   .mock-bg { background: radial-gradient(ellipse at 50% 0%, color-mix(in oklab, var(--brand) 9%, transparent), transparent 70%); }
   .qr {
@@ -486,24 +467,8 @@
   .tile:hover { color: var(--ink); background: var(--surface-2); }
   .big { background: radial-gradient(ellipse at 50% 20%, color-mix(in oklab, var(--brand) 10%, transparent), transparent 70%); }
 
-  .cta { background: linear-gradient(135deg, #4338ca 0%, #4f46e5 40%, #7c3aed 75%, #db2777 120%); }
-  .cta-grid {
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(255 255 255 / 0.07) 1px, transparent 1px);
-    background-size: 36px 36px;
-    mask-image: radial-gradient(ellipse at center, black 20%, transparent 75%);
-  }
-
-  .float-a { animation: float 7s ease-in-out infinite; }
-  .float-b { animation: float 7s ease-in-out -3.5s infinite; }
-  @keyframes float { 50% { transform: translateY(-8px); } }
+  .cta { background: #4338ca; }
 
   :global(.rv) { opacity: 0; transform: translateY(16px); transition: opacity 0.6s ease, transform 0.6s ease; }
   :global(.rv.rv-in) { opacity: 1; transform: none; }
-  @media (prefers-reduced-motion: reduce) {
-    .float-a, .float-b { animation: none; }
-  }
 </style>

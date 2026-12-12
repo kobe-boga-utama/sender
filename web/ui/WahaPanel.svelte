@@ -195,10 +195,10 @@
       <span class="size-1.5 rounded-full {dot(info.reachable)}"></span>{info.reachable ? 'Terhubung' : 'Tidak terjangkau'}
     </span>
   {/if}
-  <div class="ml-auto flex flex-wrap items-center gap-2">
+  <div class="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
     {#if settings}
-      <form onsubmit={saveLimit} class="flex items-center gap-2">
-        <label class="text-xs text-ink-2" for="wa-limit">Batas kirim/hari per sesi</label>
+      <form onsubmit={saveLimit} class="flex flex-wrap items-center gap-2">
+        <label class="w-full text-xs text-ink-2 sm:w-auto" for="wa-limit">Batas kirim/hari per sesi</label>
         <input id="wa-limit" type="number" min="1" max="100000" class="input w-24 py-1 text-xs" bind:value={limitInput} required />
         <button disabled={limitBusy || Number(limitInput) === settings.wa_daily_limit} class="btn btn-secondary py-1 text-xs">{limitBusy ? 'Menyimpan…' : 'Simpan'}</button>
         {#if limitMsg}<span class="text-xs {limitMsg.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-400'}">{limitMsg.msg}</span>{/if}

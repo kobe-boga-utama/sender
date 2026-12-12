@@ -42,12 +42,8 @@
 <div class="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
   <!-- Panel brand (desktop) -->
   <aside class="brand-panel relative hidden overflow-hidden p-10 text-white lg:flex lg:flex-col">
-    <div class="glow glow-a"></div>
-    <div class="glow glow-b"></div>
-    <div class="grid-bg"></div>
-
     <div class="relative flex items-center gap-2.5">
-      <div class="grid size-9 place-items-center rounded-lg bg-white/15 ring-1 ring-white/25 backdrop-blur"><Icon name="send" size={18} /></div>
+      <div class="grid size-9 place-items-center rounded-lg bg-white/15 ring-1 ring-white/25"><Icon name="send" size={18} /></div>
       <span class="text-lg font-semibold tracking-tight">Sender</span>
     </div>
 
@@ -57,7 +53,7 @@
 
       <ul class="mt-8 space-y-3">
         {#each features as f}
-          <li class="flex items-start gap-3 rounded-xl bg-white/8 p-3 ring-1 ring-white/12 backdrop-blur-sm">
+          <li class="flex items-start gap-3 rounded-xl bg-white/8 p-3 ring-1 ring-white/12">
             <div class="grid size-9 shrink-0 place-items-center rounded-lg bg-white/15"><Icon name={f.icon} size={18} /></div>
             <div>
               <p class="text-sm font-medium">{f.title}</p>
@@ -162,31 +158,8 @@
 </div>
 
 <style>
-  .brand-panel {
-    background: linear-gradient(145deg, #4338ca 0%, #4f46e5 45%, #7c3aed 100%);
-  }
-  :global(.dark) .brand-panel {
-    background: linear-gradient(145deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%);
-  }
-  .glow {
-    position: absolute;
-    border-radius: 9999px;
-    filter: blur(80px);
-    opacity: 0.55;
-    pointer-events: none;
-  }
-  .glow-a { width: 26rem; height: 26rem; top: -8rem; right: -6rem; background: #a78bfa; }
-  .glow-b { width: 22rem; height: 22rem; bottom: -8rem; left: -6rem; background: #22d3ee; opacity: 0.35; }
-  .grid-bg {
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(255 255 255 / 0.06) 1px, transparent 1px);
-    background-size: 32px 32px;
-    mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
-    pointer-events: none;
-  }
+  .brand-panel { background: #4338ca; }
+  :global(.dark) .brand-panel { background: #1e1b4b; }
 
   .field { position: relative; }
   .field-icon {

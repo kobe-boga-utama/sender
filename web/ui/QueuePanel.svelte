@@ -42,8 +42,8 @@
     <div class="overflow-x-auto border-t border-line">
       <table class="w-full text-sm">
         <thead class="bg-surface-2/60"><tr>
-          <th class="th">Kanal</th><th class="th text-right">Antre</th><th class="th text-right">Mengirim</th><th class="th text-right">Retry</th>
-          <th class="th text-right">Terkirim</th><th class="th text-right">Gagal</th><th class="th text-right">Batal</th><th class="th text-right">Tertua</th><th class="th text-right">Rata-rata kirim</th>
+          <th class="th">Kanal</th><th class="th px-1.5 sm:px-3 text-right">Antre</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Mengirim</th><th class="th px-1.5 sm:px-3 text-right">Retry</th>
+          <th class="th px-1.5 sm:px-3 text-right">Terkirim</th><th class="th px-1.5 sm:px-3 text-right">Gagal</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Batal</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Tertua</th><th class="th px-1.5 sm:px-3 hidden text-right sm:table-cell">Rata-rata kirim</th>
         </tr></thead>
         <tbody class="divide-y divide-line">
           {#each Object.entries(CH) as [ch, [icon, label]]}
@@ -51,14 +51,14 @@
             {@const q = d.queue[ch] ?? {}}
             <tr class="tabular-nums">
               <td class="td"><span class="inline-flex items-center gap-1.5 font-medium text-ink-2"><Icon name={icon} size={13} />{label}</span></td>
-              <td class="td text-right font-semibold">{by.queued ?? 0}</td>
-              <td class="td text-right font-semibold">{by.sending ?? 0}</td>
-              <td class="td text-right font-semibold">{d.retrying[ch] ?? 0}</td>
-              <td class="td text-right font-semibold">{sum(by, DONE)}</td>
-              <td class="td text-right font-semibold {by.failed ? 'text-red-600 dark:text-red-400' : ''}">{by.failed ?? 0}</td>
-              <td class="td text-right font-semibold">{sum(by, ['cancelled', 'skipped'])}</td>
-              <td class="td text-right font-semibold {q.oldest_age_seconds > 900 ? 'text-red-600 dark:text-red-400' : ''}">{fmtAge(q.oldest_age_seconds)}</td>
-              <td class="td text-right font-semibold">{fmtSec(d.avg_send_seconds[ch])}</td>
+              <td class="td px-1.5 sm:px-3 text-right font-semibold">{by.queued ?? 0}</td>
+              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{by.sending ?? 0}</td>
+              <td class="td px-1.5 sm:px-3 text-right font-semibold">{d.retrying[ch] ?? 0}</td>
+              <td class="td px-1.5 sm:px-3 text-right font-semibold">{sum(by, DONE)}</td>
+              <td class="td px-1.5 sm:px-3 text-right font-semibold {by.failed ? 'text-red-600 dark:text-red-400' : ''}">{by.failed ?? 0}</td>
+              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{sum(by, ['cancelled', 'skipped'])}</td>
+              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell {q.oldest_age_seconds > 900 ? 'text-red-600 dark:text-red-400' : ''}">{fmtAge(q.oldest_age_seconds)}</td>
+              <td class="td px-1.5 sm:px-3 hidden text-right font-semibold sm:table-cell">{fmtSec(d.avg_send_seconds[ch])}</td>
             </tr>
           {/each}
         </tbody>
