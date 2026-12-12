@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"sender/internal/config"
 )
 
 // SignToken membuat token unsubscribe bertanda tangan: base64(channel|address).hmac
@@ -58,4 +60,9 @@ func fileSig(secret, fileID, exp string) string {
 	m := hmac.New(sha256.New, []byte("file:"+secret))
 	m.Write([]byte(fileID + "|" + exp))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// UnsubscribeURL: link berhenti berlangganan bertanda tangan untuk satu alamat di satu kanal.
+func UnsubscribeURL(cfg config.Config, channel, address string) string {
+	return strings.TrimRight(cfg.PublicURL, "/") + "/unsubscribe?t=" + SignToken(cfg.UnsubSecret, channel, address)
 }
