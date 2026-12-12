@@ -14,8 +14,6 @@ import (
 	"sender/internal/validate"
 )
 
-// ---------- opt-out ----------
-
 var optOutReasons = []string{store.OptOutUnsubscribe, store.OptOutStop, store.OptOutBounce, store.OptOutManual}
 
 // normalizeAddress: alamat per kanal (nomor E.164 tanpa '+', email huruf kecil).
@@ -79,8 +77,6 @@ func (s *Server) removeOptOut(w http.ResponseWriter, r *http.Request, c caller) 
 	s.audit(r, c, "optout.remove", ch+":"+validate.Mask(addr), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// ---------- webhook bounce ----------
 
 // bounceWebhook: POST /webhooks/bounce — laporan bounce email asinkron.
 //

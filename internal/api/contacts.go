@@ -284,8 +284,6 @@ func (s *Server) bulkContacts(w http.ResponseWriter, r *http.Request, c caller) 
 	writeJSON(w, 200, map[string]any{"affected": n})
 }
 
-// ---------- impor / ekspor CSV ----------
-
 // Kolom CSV yang dikenali (header, huruf besar/kecil bebas). Kolom lain menjadi variabel ({{kolom}}).
 var csvCols = map[string]string{
 	"name": "name", "nama": "name",
@@ -515,8 +513,6 @@ func unCSVSafe(v string) string {
 	}
 	return v
 }
-
-// ---------- penerima dari kontak (POST /api/v1/messages) ----------
 
 // contactSel: memilih penerima dari buku kontak. tags + match (any|all) dan/atau ids; hasilnya digabung.
 type contactSel struct {

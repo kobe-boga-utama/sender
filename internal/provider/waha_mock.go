@@ -9,8 +9,6 @@ import (
 	"sender/internal/store"
 )
 
-// ---------------- WhatsApp: mock (WAHA_URL kosong) ----------------
-
 // Mock mensimulasikan WAHA: sukses, lalu ack delivered/read lewat callback.
 // Nomor berakhiran "0000" gagal permanen, "9999" gagal sementara (untuk uji retry).
 type Mock struct {

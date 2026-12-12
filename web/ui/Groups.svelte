@@ -98,7 +98,7 @@
     }
   }
 
-  // ---- grup terpilih (panel kanan) + pilihan anggota untuk mention
+  // grup terpilih (panel kanan) + pilihan anggota untuk mention
   let selected = $state('') // id grup
   let picked = $state(new Set()) // nilai mention (nomor / JID lid) yang dicentang
   let mq = $state('') // cari anggota

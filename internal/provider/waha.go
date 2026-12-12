@@ -16,8 +16,6 @@ import (
 	"sender/internal/store"
 )
 
-// ---------------- WhatsApp: WAHA ----------------
-
 type Waha struct {
 	cfg  config.Config
 	http *http.Client

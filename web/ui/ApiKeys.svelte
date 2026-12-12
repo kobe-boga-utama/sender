@@ -20,7 +20,7 @@
   }
   onMount(load)
 
-  // ---- buat key baru; key asli hanya tampil sekali
+  // buat key baru; key asli hanya tampil sekali
   let name = $state('')
   let busy = $state(false)
   let formError = $state('')
@@ -52,7 +52,7 @@
     }
   }
 
-  // ---- salin key yang sudah ada (diambil utuh dari server saat diklik)
+  // salin key yang sudah ada (diambil utuh dari server saat diklik)
   let copiedId = $state('')
   async function copyKey(k) {
     try {

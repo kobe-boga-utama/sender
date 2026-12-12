@@ -10,7 +10,7 @@
   let { tab = 'contacts' } = $props()
   const PAGE = 50
 
-  // ---- daftar & filter
+  // daftar & filter
   let items = $state([])
   let total = $state(0)
   let allTags = $state([])
@@ -67,7 +67,7 @@
     load()
   }
 
-  // ---- pilih
+  // pilih
   const allOnPage = $derived(items.length > 0 && items.every((c) => selected.has(c.id)))
   function toggleAll() {
     const s = new Set(selected)
@@ -100,7 +100,7 @@
     }
   }
 
-  // ---- tambah / ubah
+  // tambah / ubah
   let editing = $state(null) // { id?, name, phone, email, tags, vars }
   let formErr = $state({})
   let formMsg = $state('')
@@ -147,7 +147,7 @@
     }
   }
 
-  // ---- impor CSV
+  // impor CSV
   let importing = $state(false)
   let importFile = $state(null)
   let importTags = $state('')

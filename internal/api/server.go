@@ -181,8 +181,6 @@ func (s *Server) Handler() http.Handler {
 	return s.logRequests(m)
 }
 
-// ---------- helpers ----------
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -210,8 +208,6 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		}
 	})
 }
-
-// ---------- auth ----------
 
 type caller struct{ name, source string }
 
@@ -328,8 +324,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// ---------- health ----------
-
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"producer": "ok"}
 	code := 200
@@ -352,8 +346,6 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, code, out)
 }
-
-// ---------- WAHA webhook ----------
 
 func (s *Server) wahaWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -443,8 +435,6 @@ func ackStatus(ack *int, name string) string {
 	return ""
 }
 
-// ---------- unsubscribe ----------
-
 func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 	ch, addr, ok := provider.VerifyToken(s.cfg.UnsubSecret, r.URL.Query().Get("t"))
 	if !ok {
@@ -470,8 +460,6 @@ func (s *Server) unsubscribe(w http.ResponseWriter, r *http.Request) {
 <div style="text-align:center;max-width:24rem;padding:1rem"><h1 style="font-size:1.25rem">Anda telah berhenti berlangganan</h1>
 <p style="color:#64748b">Kami tidak akan mengirim broadcast lagi ke alamat ini.</p></div></body>`)
 }
-
-// ---------- SPA ----------
 
 func (s *Server) spa() http.Handler {
 	fsrv := http.FileServer(http.FS(s.ui))
@@ -718,8 +706,6 @@ func (s *Server) emailTestSend(w http.ResponseWriter, r *http.Request, c caller)
 	s.audit(r, c, "email.test_send", "", map[string]string{"to": validate.Mask(to)})
 	writeJSON(w, 200, map[string]string{"message_id": id, "to": to})
 }
-
-// ---------- API key (khusus operator UI) ----------
 
 // uiOnly: endpoint pengelolaan yang tidak boleh dipanggil memakai API key.
 func (s *Server) uiOnly(h handlerFn) handlerFn {

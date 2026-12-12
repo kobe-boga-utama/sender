@@ -37,7 +37,7 @@
     STOPPED: 'Sesi berhenti — worker WA berhenti mengirim',
   }
 
-  // ---- kelola sesi: tambah, hapus, hubungkan (scan QR) — semua lewat API Sender, WAHA tidak dibuka ke luar
+  // kelola sesi: tambah, hapus, hubungkan (scan QR) — semua lewat API Sender, WAHA tidak dibuka ke luar
   let adding = $state(false)
   let newName = $state('')
   let manageBusy = $state('') // nama sesi / '+' yang sedang diproses
@@ -126,7 +126,7 @@
     }, 5000)
   }
   onDestroy(() => clearInterval(qrTimer))
-  // ---- tes kirim per sesi: langsung lewat WAHA, hasil tampil per sesi
+  // tes kirim per sesi: langsung lewat WAHA, hasil tampil per sesi
   let openFor = $state('') // nama sesi yang form tesnya terbuka
   let phone = $state('')
   let text = $state('Tes pesan dari Sender. Abaikan jika tidak merasa meminta.')
@@ -148,7 +148,7 @@
     }
   }
 
-  // ---- batas harian WA (per sesi)
+  // batas harian WA (per sesi)
   let settings = $state(null)
   let limitInput = $state(500)
   let limitBusy = $state(false)

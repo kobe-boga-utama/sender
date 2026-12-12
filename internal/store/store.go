@@ -71,8 +71,6 @@ func Open(path string) (*Store, error) {
 	return &Store{DB: db, FilesDir: filepath.Join(filepath.Dir(path), "files")}, nil
 }
 
-// ---------- model ----------
-
 type Message struct {
 	ID          string                    `json:"id"`
 	Source      string                    `json:"source"`
@@ -128,8 +126,6 @@ type Delivery struct {
 }
 
 var ErrNotFound = errors.New("not found")
-
-// ---------- messages ----------
 
 // CreateMessage menulis 1 message + N deliveries dalam satu transaksi.
 func (s *Store) CreateMessage(ctx context.Context, m *Message, ds []Delivery) error {
@@ -499,9 +495,6 @@ func (s *Store) RetryFailed(ctx context.Context, msgID string) (int64, error) {
 	return n, s.RefreshMessage(ctx, msgID)
 }
 
-// ---------- worker queue ----------
-
-// Claim mengklaim satu delivery siap kirim (atau yang kliamnya kedaluwarsa).
 // PendingSessions mengembalikan sesi WAHA yang masih punya delivery WA belum selesai.
 func (s *Store) PendingSessions(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT session FROM deliveries WHERE channel='wa' AND status IN ('queued','sending')`)
@@ -704,8 +697,6 @@ func (s *Store) AddEvent(ctx context.Context, deliveryID, kind, payload string) 
 	_, _ = s.DB.ExecContext(ctx, `INSERT INTO delivery_events(id,delivery_id,kind,payload,created_at) VALUES(?,?,?,?,?)`, NewID(), deliveryID, kind, payload, Now())
 }
 
-// ---------- opt-out ----------
-
 // Alasan opt-out (kolom optouts.reason).
 const (
 	OptOutUnsubscribe = "unsubscribe" // link berhenti berlangganan
@@ -777,8 +768,6 @@ func (s *Store) OptedOut(ctx context.Context, channel, address string) bool {
 	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM optouts WHERE channel=? AND address=?`, channel, address).Scan(&n)
 	return n > 0
 }
-
-// ---------- api keys ----------
 
 func HashKey(k string) string { h := sha256.Sum256([]byte(k)); return hex.EncodeToString(h[:]) }
 
@@ -879,8 +868,6 @@ func (s *Store) EnsureFirstAPIKey(ctx context.Context) (string, bool, error) {
 	}
 	return key, key != "", s.SetSetting(ctx, settingKeyBootstrapped, "1")
 }
-
-// ---------- ops ----------
 
 type QueueStat struct {
 	Queued        int `json:"queued"`

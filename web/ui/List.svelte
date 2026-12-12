@@ -18,7 +18,7 @@
     ['cancelled', 'Dibatalkan'],
   ]
 
-  // ---- state dari URL ----
+  // state dari URL
   const qs = new URLSearchParams(location.hash.split('?')[1] ?? '')
   let page = $state(Math.max(1, +qs.get('page') || 1))
   let statuses = $state((qs.get('status') ?? '').split(',').filter((s) => STATUSES.some(([k]) => k === s)))

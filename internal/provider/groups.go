@@ -12,8 +12,6 @@ import (
 	"sender/internal/validate"
 )
 
-// ---------------- grup WhatsApp ----------------
-
 // GroupSource mengambil daftar grup (beserta anggota) sebuah sesi langsung dari WhatsApp.
 type GroupSource interface {
 	Groups(ctx context.Context, session string) ([]store.WAGroup, error)
@@ -215,8 +213,6 @@ func jid(v any) string {
 	}
 	return ""
 }
-
-// ---------------- mock ----------------
 
 // Groups mock: grup & komunitas contoh agar fitur grup & mention bisa dicoba tanpa WAHA.
 func (m *Mock) Groups(_ context.Context, session string) ([]store.WAGroup, error) {

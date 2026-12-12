@@ -12,7 +12,7 @@
   // #/new?tpl=<id|nama>&group=<id grup>&session=<sesi WA>&mention=<nomor;nomor|all>&ctag=<tag,tag>&cmatch=any|all&cids=<id,id>
   let { tpl = '', group = '', session = '', mention = '', ctag = '', cmatch = '', cids = '' } = $props()
 
-  // ---- kanal & isi
+  // kanal & isi
   let wa = $state(true)
   let email = $state(true)
   let subject = $state('')
@@ -22,18 +22,18 @@
   let waBody = $state('')
   let tab = $state('email')
 
-  // ---- lampiran
+  // lampiran
   let attachments = $state([])
   let limits = $state(null)
   let attBlock = $state('')
   const readyFiles = $derived(attachments.filter((a) => a.status === 'done'))
 
-  // ---- template
+  // template
   let templates = $state([])
   let templateId = $state('')
   let tplNote = $state('')
 
-  // ---- sesi WhatsApp pengirim ('' = sesi bawaan server)
+  // sesi WhatsApp pengirim ('' = sesi bawaan server)
   let waSession = $state('')
   let waSessions = $state([])
   let waDefault = $state('')
@@ -59,7 +59,7 @@
     } catch {}
   })
 
-  // ---- penerima dari buku kontak (tag dan/atau id terpilih dari halaman Kontak)
+  // penerima dari buku kontak (tag dan/atau id terpilih dari halaman Kontak)
   let contactTags = $state([])
   let cTags = $state(ctag ? ctag.split(',').filter(Boolean) : [])
   let cMatch = $state(cmatch === 'all' ? 'all' : 'any')
@@ -132,7 +132,7 @@
     }
   }
 
-  // ---- penerima: satu per baris "nama, nomor/id grup, email, var=nilai, mention=nomor;nomor|all"
+  // penerima: satu per baris "nama, nomor/id grup, email, var=nilai, mention=nomor;nomor|all"
   // dari halaman Grup WA (#/new?group=…): langsung terisi satu baris grup, kanal WA saja
   let recipientsText = $state(group ? `, ${group}, ` + (mention ? `, mention=${mention}` : '') : '')
   if (group) email = false
@@ -197,7 +197,7 @@
   })
   const recipientVars = $derived([...new Set([...parsed.flatMap((r) => Object.keys(r.vars)), ...(parsed.some((r) => r.mentions.length) ? ['mention'] : [])])])
 
-  // ---- impor CSV: isi file diubah ke format kotak penerima lalu ditambahkan ke kotak itu
+  // impor CSV: isi file diubah ke format kotak penerima lalu ditambahkan ke kotak itu
   let csvInput = $state()
   let csvNote = $state(null) // { file, count, notes, prev } | { error }
   let dragging = $state(false)
@@ -235,12 +235,12 @@
 
   const SAMPLE = 'Budi Santoso, 081234567890, budi@contoh.id, order=INV-001\nSari Dewi, +628111222333, , order=INV-002\nTono, , tono@contoh.id, order=INV-003'
 
-  // ---- jadwal
+  // jadwal
   let scheduled = $state(false)
   let schedule = $state('')
   const minDate = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
-  // ---- pratinjau per penerima (render server = sama dengan pengiriman)
+  // pratinjau per penerima (render server = sama dengan pengiriman)
   let pick = $state(0)
   let view = $state('wa')
   $effect(() => {
@@ -269,7 +269,7 @@
     return () => clearTimeout(t)
   })
 
-  // ---- kirim
+  // kirim
   let busy = $state(false)
   let error = $state('')
   let details = $state([])
@@ -522,7 +522,7 @@
     </section>
   </div>
 
-  <!-- ================= samping ================= -->
+  <!-- samping -->
   <aside class="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
     <MessagePreview result={preview} bind:view {wa} {email} attachments={attachments.filter((a) => a.status !== 'error')} captionMax={limits?.wa_caption_max ?? 1024} linkOver={limits?.wa_file_as_link ? limits.wa_max_file_bytes : Infinity} linkBase={limits?.public_url} name={current?.name || (parsed.length ? '' : 'Budi Santoso')} to={current?.email} loading={previewing}>
       {#snippet header()}

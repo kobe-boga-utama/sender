@@ -22,7 +22,7 @@
     return () => clearInterval(t)
   })
 
-  // ---- tes kirim: langsung lewat SMTP, tanpa antrean
+  // tes kirim: langsung lewat SMTP, tanpa antrean
   let open = $state(false)
   let to = $state('')
   let subject = $state('Tes email dari Sender')

@@ -24,8 +24,6 @@ import (
 	"sender/internal/validate"
 )
 
-// ---------------- Email: SMTP ----------------
-
 type SMTP struct {
 	cfg  config.Config
 	From string

@@ -47,7 +47,7 @@
   const payload = $derived({ ...form, wa_body: waCustom ? form.wa_body : '' })
   const dirty = $derived(snap(payload) !== original)
 
-  // ---- simpan / hapus
+  // simpan / hapus
   let busy = $state(false)
   let error = $state('')
   let fieldErr = $state({})
@@ -105,12 +105,12 @@
     }
   }
 
-  // ---- editor
+  // editor
   let tab = $state('email') // email | wa
   const vars = $derived(varsOf(form.subject, form.body, waCustom ? form.wa_body : ''))
   const chips = $derived([...new Set(['nama', ...vars])])
 
-  // ---- data contoh & pratinjau (dirender server, sama dengan pengiriman)
+  // data contoh & pratinjau (dirender server, sama dengan pengiriman)
   let sample = $state({ nama: 'Budi Santoso' })
   let view = $state('wa') // wa | email
   $effect(() => {
@@ -183,7 +183,7 @@
   {/if}
 
   <div class="grid items-start gap-5 lg:grid-cols-12">
-    <!-- ================= editor ================= -->
+    <!-- editor -->
     <div class="space-y-5 lg:col-span-7">
       <section class="card p-5">
         <div class="grid gap-4 sm:grid-cols-2">
@@ -211,7 +211,7 @@
       {/if}
     </div>
 
-    <!-- ================= pratinjau ================= -->
+    <!-- pratinjau -->
     <aside class="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
       <MessagePreview result={preview} bind:view name={sample.nama} loading={previewing} />
 

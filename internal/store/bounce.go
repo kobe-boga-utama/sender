@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// ---------- opt-out ----------
-
 type OptOut struct {
 	Channel   string `json:"channel"`
 	Address   string `json:"address"`
@@ -96,8 +94,6 @@ func (s *Store) OptOutSet(ctx context.Context, channel string, addrs []string) (
 	}
 	return out, nil
 }
-
-// ---------- bounce email ----------
 
 // Bounce: laporan bounce untuk satu alamat email.
 type Bounce struct {
