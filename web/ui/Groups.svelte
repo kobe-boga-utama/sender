@@ -9,7 +9,7 @@
   let sessions = $state([])
   let syncs = $state({}) // sesi -> { count, synced_at, error }
   let defSession = $state('')
-  let sess = $state(session)
+  let sess = $state(untrack(() => session)) // nilai awal saja; pilihan berikutnya disimpan ke URL lewat replaceState
   let q = $state('')
   let data = $state(null) // { items, total, sync, auto_sync_minutes }
   let loading = $state(false)
@@ -32,7 +32,9 @@
     try {
       const o = await api('/api/ui/waha')
       // sesi bawaan di depan, sisanya urut nama
-      sessions = (o.sessions ?? []).toSorted((a, b) => (b.name === o.session) - (a.name === o.session) || a.name.localeCompare(b.name))
+      sessions = (o.sessions ?? []).toSorted(
+        (a, b) => (b.name === o.session) - (a.name === o.session) || a.name.localeCompare(b.name),
+      )
       syncs = o.groups ?? {}
       defSession = o.session
     } catch {}
@@ -43,7 +45,12 @@
     load()
   })
 
-  const STATUS_DOT = { WORKING: 'bg-emerald-400', SCAN_QR_CODE: 'bg-amber-400', STARTING: 'bg-cyan-400', FAILED: 'bg-red-400' }
+  const STATUS_DOT = {
+    WORKING: 'bg-emerald-400',
+    SCAN_QR_CODE: 'bg-amber-400',
+    STARTING: 'bg-cyan-400',
+    FAILED: 'bg-red-400',
+  }
   let detailEl = $state()
 
   let seq = 0
@@ -149,7 +156,13 @@
     }
     if (detail[id]?.error) loadDetail(id) // klik ulang = coba lagi
     // ponsel/tablet: daftar dan detail bertumpuk, jadi bawa detail ke layar
-    if (innerWidth < 1024) tick().then(() => detailEl?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }))
+    if (innerWidth < 1024)
+      tick().then(() =>
+        detailEl?.scrollIntoView({
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+          block: 'start',
+        }),
+      )
   }
   // anggota grup terpilih belum ada (baru dipilih, atau detail direset oleh sync) → ambil
   $effect(() => {
@@ -194,8 +207,9 @@
   <div class="min-w-0 flex-1">
     <h1 class="text-xl font-medium sm:text-2xl">Grup WhatsApp</h1>
     <p class="mt-1 max-w-2xl text-sm text-ink-3">
-      Grup dikelompokkan per sesi (nomor WhatsApp): pilih sesi untuk melihat grupnya. Disimpan di database dan diperbarui
-      otomatis{data?.auto_sync_minutes ? ` tiap ${data.auto_sync_minutes} menit` : ''}; klien API membaca dari cache ini, tidak langsung ke WAHA.
+      Grup dikelompokkan per sesi (nomor WhatsApp): pilih sesi untuk melihat grupnya. Disimpan di database dan
+      diperbarui otomatis{data?.auto_sync_minutes ? ` tiap ${data.auto_sync_minutes} menit` : ''}; klien API membaca
+      dari cache ini, tidak langsung ke WAHA.
     </p>
   </div>
   <button onclick={sync} disabled={syncing || !cur} class="btn btn-secondary shrink-0 self-start max-sm:w-full">
@@ -208,15 +222,34 @@
   {#each sessions as s (s.name)}
     {@const g = syncs[s.name]}
     {@const on = s.name === cur}
-    <button type="button" role="tab" aria-selected={on} onclick={() => pickSession(s.name)}
-      class="card flex flex-col gap-1.5 p-3.5 text-left transition {on ? 'border-ink-3 bg-surface-2' : 'hover:bg-surface-2'}">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={on}
+      onclick={() => pickSession(s.name)}
+      class="card flex flex-col gap-1.5 p-3.5 text-left transition {on
+        ? 'border-ink-3 bg-surface-2'
+        : 'hover:bg-surface-2'}"
+    >
       <span class="flex items-center gap-2">
-        <span class="size-2 shrink-0 rounded-full {STATUS_DOT[s.status] ?? 'bg-white/30'}" title={s.status} aria-hidden="true"></span>
+        <span
+          class="size-2 shrink-0 rounded-full {STATUS_DOT[s.status] ?? 'bg-white/30'}"
+          title={s.status}
+          aria-hidden="true"
+        ></span>
         <span class="truncate font-medium text-ink">{s.name}</span>
         {#if s.name === defSession}<span class="chip">bawaan</span>{/if}
-        <span class="ml-auto text-lg font-medium text-ink tabular-nums">{g ? groupCount(g) : '–'}<span class="ml-1 text-xs font-normal text-ink-3">grup</span></span>
+        <span class="ml-auto text-lg font-medium text-ink tabular-nums">
+          {g ? groupCount(g) : '–'}<span class="ml-1 text-xs font-normal text-ink-3">grup</span>
+        </span>
       </span>
-      <span class="flex gap-2 text-xs text-ink-3"><span class="truncate">{s.me || s.status}<span class="sr-only">, status {s.status}</span></span>{#if g}<span class="ml-auto shrink-0 tabular-nums">{g.communities ?? 0} komunitas</span>{/if}</span>
+      <span class="flex gap-2 text-xs text-ink-3">
+        <span class="truncate">{s.me || s.status}<span class="sr-only">, status {s.status}</span></span>{#if g}<span
+            class="ml-auto shrink-0 tabular-nums"
+          >
+            {g.communities ?? 0} komunitas
+          </span>{/if}
+      </span>
       <span class="text-xs {g?.error ? 'text-red-300' : 'text-ink-3'}">
         {#if g?.error}Sync gagal {relTime(g.attempted_at)}
         {:else if g?.synced_at}Sync {relTime(g.synced_at)}
@@ -230,14 +263,24 @@
   <div class="flex flex-wrap items-center gap-3">
     <span class="text-sm text-ink-2">Grup sesi <span class="font-mono font-medium text-ink">{cur || '–'}</span></span>
     <div class="relative w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1">
-      <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="search" size={15} /></span>
-      <input class="input pl-9" placeholder="Cari nama atau id grup" bind:value={q} oninput={onSearch} aria-label="Cari grup" />
+      <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3">
+        <Icon name="search" size={15} />
+      </span>
+      <input
+        class="input pl-9"
+        placeholder="Cari nama atau id grup"
+        bind:value={q}
+        oninput={onSearch}
+        aria-label="Cari grup"
+      />
     </div>
   </div>
 
   <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
     {#if data?.sync?.synced_at}
-      <span title={fmtTime(data.sync.synced_at)}>Sync terakhir: {relTime(data.sync.synced_at)} · {groupCount(data.sync)} grup · {data.sync.communities ?? 0} komunitas</span>
+      <span title={fmtTime(data.sync.synced_at)}>
+        Sync terakhir: {relTime(data.sync.synced_at)} · {groupCount(data.sync)} grup · {data.sync.communities ?? 0} komunitas
+      </span>
     {:else if data}
       <span>Belum pernah sync untuk sesi ini.</span>
     {/if}
@@ -247,7 +290,8 @@
   </div>
   {#if data?.sync?.error}
     <p class="mt-2 rounded-md border border-red-400/30 bg-red-400/10 px-3 py-2 text-xs text-red-300" role="alert">
-      Sync terakhir gagal ({relTime(data.sync.attempted_at)}): {data.sync.error}. Data di bawah dari sync berhasil sebelumnya.
+      Sync terakhir gagal ({relTime(data.sync.attempted_at)}): {data.sync.error}. Data di bawah dari sync berhasil
+      sebelumnya.
     </p>
   {/if}
   {#if syncMsg}
@@ -258,19 +302,43 @@
 {#snippet item(g, extra)}
   {@const on = g.id === selected}
   <li>
-    <button role="option" aria-selected={on} onclick={() => select(g.id)}
-      class="flex min-h-12 w-full items-center gap-3 rounded-md px-2.5 py-2 text-left transition {on ? 'bg-surface-3' : 'hover:bg-surface-2'}">
-      <span class="grid size-9 shrink-0 place-items-center text-sm font-medium {g.community ? 'rounded-md' : 'rounded-full'} {on ? 'bg-ink text-canvas' : 'bg-surface-3 text-ink-2'}" aria-hidden="true">{(g.name || '#').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 1).toUpperCase() || '#'}</span>
+    <button
+      role="option"
+      aria-selected={on}
+      onclick={() => select(g.id)}
+      class="flex min-h-12 w-full items-center gap-3 rounded-md px-2.5 py-2 text-left transition {on
+        ? 'bg-surface-3'
+        : 'hover:bg-surface-2'}"
+    >
+      <span
+        class="grid size-9 shrink-0 place-items-center text-sm font-medium {g.community
+          ? 'rounded-md'
+          : 'rounded-full'} {on ? 'bg-ink text-canvas' : 'bg-surface-3 text-ink-2'}"
+        aria-hidden="true"
+      >
+        {(g.name || '#')
+          .replace(/^[^\p{L}\p{N}]+/u, '')
+          .slice(0, 1)
+          .toUpperCase() || '#'}
+      </span>
       <span class="min-w-0 flex-1">
         <span class="flex items-center gap-1.5">
           <span class="truncate text-sm font-medium text-ink">{g.name || '(tanpa nama)'}</span>
-          {#if g.announcement}<span class="shrink-0 rounded bg-amber-400/10 px-1.5 text-[10px] font-medium text-amber-300">pengumuman</span>{/if}
+          {#if g.announcement}<span
+              class="shrink-0 rounded bg-amber-400/10 px-1.5 text-[10px] font-medium text-amber-300"
+            >
+              pengumuman
+            </span>{/if}
         </span>
         <span class="block truncate text-xs text-ink-3">
-          {#if g.parent_id}<span class="text-indigo-300">{g.parent_name || 'Komunitas'}</span>{' · '}{/if}{extra || g.description || g.id}
+          {#if g.parent_id}<span class="text-indigo-300">{g.parent_name || 'Komunitas'}</span>{' · '}{/if}{extra ||
+            g.description ||
+            g.id}
         </span>
       </span>
-      <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums"><Icon name="user" size={11} />{g.size}</span>
+      <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums">
+        <Icon name="user" size={11} />{g.size}
+      </span>
     </button>
   </li>
 {/snippet}
@@ -295,7 +363,9 @@
             <span class="ml-auto text-xs text-ink-3 tabular-nums">{communities.length}{q ? ' cocok' : ''}</span>
           </div>
           {#if communities.length === 0}
-            <p class="px-4 pb-4 text-xs text-ink-3">{q ? 'Tidak ada komunitas yang cocok.' : 'Tidak ada komunitas di sesi ini.'}</p>
+            <p class="px-4 pb-4 text-xs text-ink-3">
+              {q ? 'Tidak ada komunitas yang cocok.' : 'Tidak ada komunitas di sesi ini.'}
+            </p>
           {:else}
             <ul class="max-h-64 space-y-0.5 overflow-y-auto px-2 pb-2" role="listbox" aria-label="Daftar komunitas">
               {#each communities as g (g.id)}
@@ -308,10 +378,14 @@
         <section class="card overflow-hidden" aria-labelledby="h-grp">
           <div class="flex items-center gap-2 px-4 pt-3 pb-2">
             <h2 id="h-grp" class="text-sm font-medium">Grup</h2>
-            <span class="ml-auto text-xs text-ink-3 tabular-nums">{plainGroups.length}{q ? ` cocok dengan “${q}”` : ''}</span>
+            <span class="ml-auto text-xs text-ink-3 tabular-nums">
+              {plainGroups.length}{q ? ` cocok dengan “${q}”` : ''}
+            </span>
           </div>
           {#if plainGroups.length === 0}
-            <p class="px-4 pb-4 text-xs text-ink-3">{q ? 'Tidak ada grup yang cocok.' : 'Tidak ada grup di sesi ini.'}</p>
+            <p class="px-4 pb-4 text-xs text-ink-3">
+              {q ? 'Tidak ada grup yang cocok.' : 'Tidak ada grup di sesi ini.'}
+            </p>
           {:else}
             <ul class="max-h-[30rem] space-y-0.5 overflow-y-auto px-2 pb-2" role="listbox" aria-label="Daftar grup">
               {#each plainGroups as g (g.id)}
@@ -330,7 +404,9 @@
       {:else if !group}
         <p class="p-8 text-center text-sm text-ink-3" role="status">Memuat anggota…</p>
       {:else if group.error}
-        <p class="p-5 text-sm text-red-300" role="alert">Anggota gagal dimuat: {group.error}. Ketuk grup sekali lagi untuk mencoba ulang.</p>
+        <p class="p-5 text-sm text-red-300" role="alert">
+          Anggota gagal dimuat: {group.error}. Ketuk grup sekali lagi untuk mencoba ulang.
+        </p>
       {:else if group.community}
         <!-- komunitas: tidak bisa dikirimi pesan langsung; kirim lewat grup pengumuman / grup di dalamnya -->
         <div class="p-4">
@@ -338,15 +414,24 @@
             <div class="min-w-0">
               <p class="text-xs text-indigo-300">Komunitas</p>
               <h2 class="truncate text-base font-medium">{group.name || '(tanpa nama)'}</h2>
-              <button class="mt-0.5 inline-flex min-h-8 max-w-full items-center gap-1.5 font-mono text-xs break-all text-ink-3 hover:text-ink" onclick={() => copy(group.id)} title="Salin id komunitas" aria-label="Salin id komunitas {group.id}">
+              <button
+                class="mt-0.5 inline-flex min-h-8 max-w-full items-center gap-1.5 font-mono text-xs break-all text-ink-3 hover:text-ink"
+                onclick={() => copy(group.id)}
+                title="Salin id komunitas"
+                aria-label="Salin id komunitas {group.id}"
+              >
                 {group.id}<Icon name={copied === group.id ? 'check' : 'copy'} size={11} />
               </button>
             </div>
             {#if announcement}
-              <a href={sendHref(announcement.id)} class="btn btn-primary shrink-0 text-xs"><Icon name="send" size={13} />Kirim pengumuman</a>
+              <a href={sendHref(announcement.id)} class="btn btn-primary shrink-0 text-xs">
+                <Icon name="send" size={13} />Kirim pengumuman
+              </a>
             {/if}
           </div>
-          {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">{group.description}</p>{/if}
+          {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">
+              {group.description}
+            </p>{/if}
           <p class="mt-3 rounded-md bg-surface-2 p-3 text-xs text-ink-2">
             WhatsApp tidak menerima pesan ke komunitas itu sendiri. Kirim ke <b>grup pengumuman</b> (semua anggota komunitas)
             atau ke salah satu grup di dalamnya.
@@ -356,16 +441,29 @@
             <ul class="max-h-96 space-y-0.5 overflow-y-auto">
               {#each subGroups.toSorted((a, b) => b.announcement - a.announcement) as sg (sg.id)}
                 <li>
-                  <button onclick={() => select(sg.id)} class="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-surface-2">
+                  <button
+                    onclick={() => select(sg.id)}
+                    class="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-surface-2"
+                  >
                     <span class="min-w-0 flex-1 truncate text-sm">{sg.name || sg.id}</span>
-                    {#if sg.announcement}<span class="shrink-0 rounded bg-amber-400/10 px-1.5 text-[10px] font-medium text-amber-300">pengumuman</span>{/if}
-                    <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums"><Icon name="user" size={11} />{sg.size}</span>
+                    {#if sg.announcement}<span
+                        class="shrink-0 rounded bg-amber-400/10 px-1.5 text-[10px] font-medium text-amber-300"
+                      >
+                        pengumuman
+                      </span>{/if}
+                    <span class="inline-flex shrink-0 items-center gap-1 text-xs text-ink-3 tabular-nums">
+                      <Icon name="user" size={11} />{sg.size}
+                    </span>
                   </button>
                 </li>
               {/each}
             </ul>
           {:else}
-            <p class="text-xs text-ink-3">{q ? 'Tidak ada grup komunitas ini yang cocok dengan pencarian.' : 'Nomor sesi ini belum bergabung di grup mana pun di komunitas ini.'}</p>
+            <p class="text-xs text-ink-3">
+              {q
+                ? 'Tidak ada grup komunitas ini yang cocok dengan pencarian.'
+                : 'Nomor sesi ini belum bergabung di grup mana pun di komunitas ini.'}
+            </p>
           {/if}
         </div>
       {:else}
@@ -373,17 +471,28 @@
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0">
               <h2 class="truncate text-base font-medium">{group.name || '(tanpa nama)'}</h2>
-              <button class="mt-0.5 inline-flex min-h-8 max-w-full items-center gap-1.5 font-mono text-xs break-all text-ink-3 hover:text-ink" onclick={() => copy(group.id)} title="Salin id grup" aria-label="Salin id grup {group.id}">
+              <button
+                class="mt-0.5 inline-flex min-h-8 max-w-full items-center gap-1.5 font-mono text-xs break-all text-ink-3 hover:text-ink"
+                onclick={() => copy(group.id)}
+                title="Salin id grup"
+                aria-label="Salin id grup {group.id}"
+              >
                 {group.id}<Icon name={copied === group.id ? 'check' : 'copy'} size={11} />
               </button>
             </div>
-            <a href={sendHref(group.id)} class="btn btn-secondary shrink-0 text-xs"><Icon name="send" size={13} />Kirim tanpa mention</a>
+            <a href={sendHref(group.id)} class="btn btn-secondary shrink-0 text-xs">
+              <Icon name="send" size={13} />Kirim tanpa mention
+            </a>
           </div>
-          {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">{group.description}</p>{/if}
+          {#if group.description}<p class="mt-2 line-clamp-3 text-xs whitespace-pre-line text-ink-2">
+              {group.description}
+            </p>{/if}
           <p class="mt-2 text-xs text-ink-3">
             {members.length} anggota · {members.filter((p) => p.admin).length} admin
             {#if selItem?.parent_id}· {selItem.announcement ? 'grup pengumuman' : 'bagian'} komunitas
-              <button class="act" onclick={() => select(selItem.parent_id)}>{selItem.parent_name || selItem.parent_id}</button>{/if}
+              <button class="act" onclick={() => select(selItem.parent_id)}>
+                {selItem.parent_name || selItem.parent_id}
+              </button>{/if}
           </p>
         </div>
 
@@ -391,39 +500,67 @@
           <div class="mb-2 flex flex-wrap items-center gap-2">
             <h3 class="mr-auto text-sm font-medium">Mention anggota</h3>
             <button class="btn btn-ghost text-xs" onclick={pickAll} disabled={allPicked}>Semua</button>
-            <button class="btn btn-ghost text-xs" onclick={pickAdmins} disabled={!members.some((p) => p.admin)}>Admin</button>
+            <button class="btn btn-ghost text-xs" onclick={pickAdmins} disabled={!members.some((p) => p.admin)}>
+              Admin
+            </button>
             <button class="btn btn-ghost text-xs" onclick={pickNone} disabled={!picked.size}>Kosongkan</button>
           </div>
           <div class="relative mb-2">
-            <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3"><Icon name="search" size={14} /></span>
+            <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3">
+              <Icon name="search" size={14} />
+            </span>
             <input class="input pl-8" placeholder="Cari nomor anggota" bind:value={mq} aria-label="Cari anggota" />
           </div>
           <ul class="max-h-72 overflow-y-auto rounded-md border border-line" aria-label="Anggota grup">
             {#each shownMembers as p (p.id)}
               {@const v = mval(p)}
               <li class="border-b border-line last:border-0">
-                <label class="flex min-h-10 items-center gap-2.5 px-3 py-1.5 text-sm hover:bg-surface-2 pointer-coarse:min-h-11">
-                  <input type="checkbox" class="size-4 accent-[var(--ink)]" checked={picked.has(v)} onchange={() => togglePick(v)} />
+                <label
+                  class="flex min-h-10 items-center gap-2.5 px-3 py-1.5 text-sm hover:bg-surface-2 pointer-coarse:min-h-11"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-[var(--ink)]"
+                    checked={picked.has(v)}
+                    onchange={() => togglePick(v)}
+                  />
                   <span class="font-mono text-[13px]">{p.phone ? '+' + p.phone : p.id}</span>
                   {#if p.admin}<span class="chip">admin</span>{/if}
-                  {#if !p.phone}<span class="text-[10px] text-ink-3" title="WhatsApp menyembunyikan nomor anggota ini (LID); mention tetap bisa">nomor tersembunyi</span>{/if}
+                  {#if !p.phone}<span
+                      class="text-[10px] text-ink-3"
+                      title="WhatsApp menyembunyikan nomor anggota ini (LID); mention tetap bisa"
+                    >
+                      nomor tersembunyi
+                    </span>{/if}
                 </label>
               </li>
             {:else}
-              <li class="px-3 py-4 text-center text-xs text-ink-3">{members.length ? 'Tidak ada nomor yang cocok.' : 'Daftar anggota kosong.'}</li>
+              <li class="px-3 py-4 text-center text-xs text-ink-3">
+                {members.length ? 'Tidak ada nomor yang cocok.' : 'Daftar anggota kosong.'}
+              </li>
             {/each}
           </ul>
 
           <div class="mt-3 rounded-md bg-surface-2 p-3">
             {#if picked.size}
               <p class="text-xs text-ink-3">Akan di-mention ({picked.size}):</p>
-              <p class="mt-1 line-clamp-3 font-mono text-xs break-all text-ink">{[...picked].map((v) => '@' + v.replace(/@.*/, '')).join(' ')}</p>
+              <p class="mt-1 line-clamp-3 font-mono text-xs break-all text-ink">
+                {[...picked].map((v) => '@' + v.replace(/@.*/, '')).join(' ')}
+              </p>
             {:else}
-              <p class="text-xs text-ink-3">Centang anggota yang ingin di-mention, bisa lebih dari satu. Token <span class="font-mono">@nomor</span> ditaruh di <span class="font-mono">{'{{mention}}'}</span> atau di akhir pesan.</p>
+              <p class="text-xs text-ink-3">
+                Centang anggota yang ingin di-mention, bisa lebih dari satu. Token <span class="font-mono">@nomor</span>
+                ditaruh di <span class="font-mono">{'{{mention}}'}</span> atau di akhir pesan.
+              </p>
             {/if}
-            <a href={picked.size ? sendHref(group.id, mentionParam) : undefined} aria-disabled={!picked.size}
-              class="btn btn-primary mt-3 w-full {picked.size ? '' : 'pointer-events-none opacity-50'}">
-              <Icon name="send" size={14} />{allPicked ? `Kirim + mention semua (${picked.size})` : `Kirim + mention ${picked.size || ''} orang`}
+            <a
+              href={picked.size ? sendHref(group.id, mentionParam) : undefined}
+              aria-disabled={!picked.size}
+              class="btn btn-primary mt-3 w-full {picked.size ? '' : 'pointer-events-none opacity-50'}"
+            >
+              <Icon name="send" size={14} />{allPicked
+                ? `Kirim + mention semua (${picked.size})`
+                : `Kirim + mention ${picked.size || ''} orang`}
             </a>
           </div>
         </div>
