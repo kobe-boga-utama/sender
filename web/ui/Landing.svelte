@@ -236,8 +236,8 @@
           </div>
         </div>
         <pre class="min-w-0 overflow-x-auto rounded-xl border border-line bg-canvas p-4 font-mono text-[12.5px] leading-relaxed text-ink-2 sm:p-5"><span class="text-ink-3"># unduh arsip untuk OS Anda dari halaman Releases, lalu:</span>
-tar -xzf sender_{tag || 'v1.0.0'}_linux_amd64.tar.gz
-cd sender_{tag || 'v1.0.0'}_linux_amd64
+tar -xzf sender_{tag || 'v1.1.0'}_linux_amd64.tar.gz
+cd sender_{tag || 'v1.1.0'}_linux_amd64
 cp .env.example .env   <span class="text-ink-3"># isi ADMIN_PASS, SMTP, WAHA</span>
 ./sender
 
