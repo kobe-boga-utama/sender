@@ -41,8 +41,11 @@ type Config struct {
 	EmailRate    int // email per detik
 	EmailWorkers int
 	MaxAttempts  int
-	MaxRecipient int
-	APIRateLimit int // request/detik per pemanggil
+	// ShutdownGrace: waktu bagi kiriman yang sedang berjalan untuk selesai saat shutdown.
+	// Harus lebih kecil dari stop_grace_period container (default docker stop: 10 detik).
+	ShutdownGrace time.Duration
+	MaxRecipient  int
+	APIRateLimit  int // request/detik per pemanggil
 
 	WAGroupSync time.Duration // interval sync daftar grup WA per sesi ke SQLite (0 = hanya manual)
 
@@ -103,15 +106,16 @@ func Load() Config {
 		WahaSession: env("WAHA_SESSION", "default"),
 		WahaSecret:  env("WAHA_WEBHOOK_SECRET", ""),
 
-		WAMinDelay:   time.Duration(envInt("WA_MIN_DELAY_SEC", 3)) * time.Second,
-		WAMaxDelay:   time.Duration(envInt("WA_MAX_DELAY_SEC", 8)) * time.Second,
-		WADailyLimit: envInt("WA_DAILY_LIMIT", 500),
-		EmailRate:    envInt("EMAIL_RATE_PER_SEC", 10),
-		EmailWorkers: envInt("EMAIL_WORKERS", 4),
-		MaxAttempts:  envInt("MAX_ATTEMPTS", 5),
-		MaxRecipient: envInt("MAX_RECIPIENTS", 10000),
-		APIRateLimit: envInt("API_RATE_LIMIT", 200),
-		WAGroupSync:  time.Duration(max(0, envInt("WA_GROUP_SYNC_MIN", 5))) * time.Minute,
+		WAMinDelay:    time.Duration(envInt("WA_MIN_DELAY_SEC", 3)) * time.Second,
+		WAMaxDelay:    time.Duration(envInt("WA_MAX_DELAY_SEC", 8)) * time.Second,
+		WADailyLimit:  envInt("WA_DAILY_LIMIT", 500),
+		EmailRate:     envInt("EMAIL_RATE_PER_SEC", 10),
+		EmailWorkers:  envInt("EMAIL_WORKERS", 4),
+		MaxAttempts:   envInt("MAX_ATTEMPTS", 5),
+		ShutdownGrace: time.Duration(max(0, envInt("SHUTDOWN_GRACE_SEC", 8))) * time.Second,
+		MaxRecipient:  envInt("MAX_RECIPIENTS", 10000),
+		APIRateLimit:  envInt("API_RATE_LIMIT", 200),
+		WAGroupSync:   time.Duration(max(0, envInt("WA_GROUP_SYNC_MIN", 5))) * time.Minute,
 
 		FilesDir:         env("FILES_DIR", ""),
 		FileBaseURL:      env("FILE_BASE_URL", env("PUBLIC_URL", "http://localhost:8080")),

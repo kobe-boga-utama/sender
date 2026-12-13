@@ -4,8 +4,12 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"math/rand"
+	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,15 +27,24 @@ type Worker struct {
 	wa    provider.Sender
 	email provider.Sender
 
-	// status sesi WA terakhir (untuk /healthz dan gate pengiriman)
-	waStatus atomic.Value // string: status sesi bawaan
+	// status terakhir sesi WA bawaan, untuk /healthz. Pengiriman tidak memakainya: worker WA
+	// memfilter per sesi lewat sessions/workingSessions.
+	waStatus atomic.Value // string
 
 	mu       sync.RWMutex
 	sessions map[string]string // nama sesi WAHA -> status terakhir
+	limitErr atomic.Bool       // hitungan batas harian sedang gagal dibaca (agar log tidak berulang)
+
+	// grace: waktu yang diberikan ke pengiriman yang sedang berjalan saat shutdown, sebelum
+	// dihentikan paksa (SHUTDOWN_GRACE_SEC).
+	grace time.Duration
+	// restartDelay: jeda sebelum goroutine yang panic dijalankan ulang.
+	restartDelay time.Duration
 }
 
 func New(cfg config.Config, st *store.Store, wa, email provider.Sender, log *slog.Logger) *Worker {
-	w := &Worker{cfg: cfg, st: st, wa: wa, email: email, log: log, sessions: map[string]string{}}
+	w := &Worker{cfg: cfg, st: st, wa: wa, email: email, log: log, sessions: map[string]string{},
+		grace: cfg.ShutdownGrace, restartDelay: 5 * time.Second}
 	w.waStatus.Store("UNKNOWN")
 	return w
 }
@@ -41,26 +54,49 @@ func (w *Worker) WAStatus() string { return w.waStatus.Load().(string) }
 // Run memulai semua worker dan blok sampai ctx selesai.
 func (w *Worker) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	start := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
+	start := func(name string, f func()) { wg.Add(1); go func() { defer wg.Done(); w.supervise(ctx, name, f) }() }
 
-	start(func() { w.watchSession(ctx) })
-	start(func() { w.loop(ctx, "wa", w.wa, nil, w.waPace, w.workingSessions) })
+	start("watch-session", func() { w.watchSession(ctx) })
+	start("wa", func() {
+		w.loop(ctx, loopOpts{channel: "wa", sender: w.wa, pace: w.waPace, sessions: w.workingSessions})
+	})
 
+	// satu ticker untuk semua worker email: EMAIL_RATE_PER_SEC adalah laju total, bukan per worker
 	tick := time.NewTicker(time.Second / time.Duration(max(1, w.cfg.EmailRate)))
 	defer tick.Stop()
 	for i := 0; i < max(1, w.cfg.EmailWorkers); i++ {
-		start(func() {
-			w.loop(ctx, "email", w.email, nil, func(ctx context.Context) { sleep(ctx, 0) }, nil, tick.C)
-		})
+		start("email", func() { w.loop(ctx, loopOpts{channel: "email", sender: w.email, throttle: tick.C}) })
 	}
-	start(func() { w.purgeLoop(ctx) })
-	start(func() { w.retentionLoop(ctx) })
-	start(func() { w.groupSyncLoop(ctx) })
+	start("purge", func() { w.purgeLoop(ctx) })
+	start("retention", func() { w.retentionLoop(ctx) })
+	start("group-sync", func() { w.groupSyncLoop(ctx) })
 	cb := newCallbackClient(w.cfg.CallbackTimeout, w.cfg.CallbackBlockPrivate)
 	for i := 0; i < max(1, w.cfg.CallbackWorkers); i++ {
-		start(func() { w.callbackLoop(ctx, cb) })
+		start("callback", func() { w.callbackLoop(ctx, cb) })
 	}
 	wg.Wait()
+}
+
+// supervise menjalankan f; bila f panic, panic di-log dan f dijalankan ulang setelah jeda,
+// sehingga bug di satu goroutine (mis. callback) tidak mematikan pengiriman WA/Email. Jeda: w.restartDelay.
+// Berhenti saat f selesai normal atau ctx selesai.
+func (w *Worker) supervise(ctx context.Context, name string, f func()) {
+	for {
+		panicked := func() (p bool) {
+			defer func() {
+				if r := recover(); r != nil {
+					w.log.Error("goroutine worker panic, dijalankan ulang", "goroutine", name, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+					p = true
+				}
+			}()
+			f()
+			return false
+		}()
+		if !panicked || ctx.Err() != nil {
+			return
+		}
+		sleep(ctx, w.restartDelay)
+	}
 }
 
 // watchSession memeriksa semua sesi WAHA yang dipakai (bawaan + yang punya antrean).
@@ -69,48 +105,72 @@ func (w *Worker) watchSession(ctx context.Context) {
 	chk, ok := w.wa.(provider.SessionChecker)
 	for ctx.Err() == nil {
 		if ok {
-			names := map[string]bool{w.cfg.WahaSession: true}
-			if pend, err := w.st.PendingSessions(ctx); err == nil {
-				for _, n := range pend {
-					if n != "" {
-						names[n] = true
-					}
-				}
-			}
-			next := make(map[string]string, len(names))
-			for n := range names {
-				c, cancel := context.WithTimeout(ctx, 10*time.Second)
-				st, err := chk.SessionStatus(c, n)
-				cancel()
-				if err != nil {
-					st = "UNREACHABLE"
-				}
-				next[n] = st
-			}
-			w.mu.Lock()
-			for n, st := range next {
-				if prev := w.sessions[n]; prev != st {
-					w.log.Warn("sesi WAHA berubah", "session", n, "from", prev, "to", st)
-				}
-			}
-			w.sessions = next
-			w.mu.Unlock()
-			w.waStatus.Store(next[w.cfg.WahaSession])
+			w.checkSessions(ctx, chk)
 		}
 		sleep(ctx, 15*time.Second)
 	}
 }
 
+// checkSessions: satu putaran pemeriksaan status semua sesi yang dipakai.
+func (w *Worker) checkSessions(ctx context.Context, chk provider.SessionChecker) {
+	names := map[string]bool{w.cfg.WahaSession: true}
+	if pend, err := w.st.PendingSessions(ctx); err == nil {
+		for _, n := range pend {
+			if n != "" {
+				names[n] = true
+			}
+		}
+	}
+	// paralel: WAHA yang lambat/mati tidak membuat satu putaran memakan 10 detik × jumlah sesi
+	next := make(map[string]string, len(names))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for n := range names {
+		wg.Go(func() {
+			c, cancel := context.WithTimeout(ctx, 10*time.Second)
+			st, err := chk.SessionStatus(c, n)
+			cancel()
+			if err != nil {
+				st = "UNREACHABLE"
+			}
+			mu.Lock()
+			next[n] = st
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	w.mu.Lock()
+	for n, st := range next {
+		switch prev, seen := w.sessions[n]; {
+		case !seen:
+			w.log.Info("sesi WAHA terdeteksi", "session", n, "status", st)
+		case prev != st:
+			w.log.Warn("sesi WAHA berubah", "session", n, "from", prev, "to", st)
+		}
+	}
+	w.sessions = next
+	w.mu.Unlock()
+	w.waStatus.Store(next[w.cfg.WahaSession])
+}
+
 // workingSessions: sesi yang boleh diambil antreannya: status WORKING dan belum mencapai
 // batas harian (WA_DAILY_LIMIT berlaku per sesi). Non-nil walau kosong.
-func (w *Worker) workingSessions() []string {
+// Bila hitungan harian tidak bisa dibaca, tidak ada sesi yang dikirim (batas harian tidak boleh
+// terlewati) dan error di-log sekali per gangguan, bukan di setiap putaran.
+func (w *Worker) workingSessions(ctx context.Context) []string {
 	now := time.Now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	sent, err := w.st.SentBySession(context.Background(), "wa", day)
+	sent, err := w.st.SentBySession(ctx, "wa", day)
 	if err != nil {
+		if ctx.Err() == nil && !w.limitErr.Swap(true) {
+			w.log.Error("gagal membaca hitungan batas harian WA; pengiriman WA ditahan", "err", err)
+		}
 		return []string{}
 	}
-	limit := w.st.WADailyLimit(context.Background(), w.cfg.WADailyLimit)
+	if w.limitErr.Swap(false) {
+		w.log.Info("hitungan batas harian WA terbaca lagi; pengiriman WA dilanjutkan")
+	}
+	limit := w.st.WADailyLimit(ctx, w.cfg.WADailyLimit)
 	count := func(n string) int {
 		c := sent[n]
 		if n == w.cfg.WahaSession {
@@ -143,26 +203,31 @@ func (w *Worker) waPace(ctx context.Context) {
 	sleep(ctx, lo+time.Duration(rand.Int63n(int64(hi-lo))))
 }
 
-func (w *Worker) loop(ctx context.Context, channel string, s provider.Sender, gate func(context.Context) bool, pace func(context.Context), sessions func() []string, throttle ...<-chan time.Time) {
+// loopOpts: cara satu worker channel mengambil dan mengirim antrean. Field opsional boleh nil.
+type loopOpts struct {
+	channel  string
+	sender   provider.Sender
+	pace     func(context.Context)          // jeda setelah tiap kiriman (WA: anti-spam)
+	sessions func(context.Context) []string // sesi WAHA yang boleh diklaim; nil = semua (email)
+	throttle <-chan time.Time               // satu tick per klaim (email: batas laju bersama)
+}
+
+func (w *Worker) loop(ctx context.Context, o loopOpts) {
 	for ctx.Err() == nil {
-		if gate != nil && !gate(ctx) {
-			sleep(ctx, 5*time.Second)
-			continue
-		}
-		if len(throttle) > 0 {
+		if o.throttle != nil {
 			select {
-			case <-throttle[0]:
+			case <-o.throttle:
 			case <-ctx.Done():
 				return
 			}
 		}
 		var allowed []string
-		if sessions != nil {
-			allowed = sessions()
+		if o.sessions != nil {
+			allowed = o.sessions(ctx)
 		}
-		d, err := w.st.Claim(ctx, channel, 2*time.Minute, allowed)
+		d, err := w.st.Claim(ctx, o.channel, 2*time.Minute, allowed)
 		if err != nil {
-			w.log.Error("claim gagal", "channel", channel, "err", err)
+			w.log.Error("claim gagal", "channel", o.channel, "err", err)
 			sleep(ctx, 2*time.Second)
 			continue
 		}
@@ -170,39 +235,73 @@ func (w *Worker) loop(ctx context.Context, channel string, s provider.Sender, ga
 			sleep(ctx, time.Second)
 			continue
 		}
-		w.process(ctx, s, d)
-		pace(ctx)
+		w.process(ctx, o.sender, d)
+		if o.pace != nil {
+			o.pace(ctx)
+		}
 	}
 }
 
 func (w *Worker) process(ctx context.Context, s provider.Sender, d *store.Delivery) {
 	log := w.log.With("delivery", d.ID, "channel", d.Channel, "to", validate.Mask(d.Address), "attempt", d.AttemptCount)
+	// panic (bug provider, data aneh) hanya menggagalkan delivery ini, bukan seluruh service.
+	// Bila panic terjadi setelah MarkSent, Mark* di bawah tidak berefek (status bukan 'sending').
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		bg := context.WithoutCancel(ctx)
+		msg := fmt.Sprintf("panic saat memproses delivery: %v", r)
+		log.Error(msg, "stack", string(debug.Stack()))
+		if d.AttemptCount >= w.cfg.MaxAttempts {
+			logMark(log, "failed", w.st.MarkFailed(bg, d, msg))
+		} else {
+			logMark(log, "retry", w.st.MarkRetry(bg, d, msg, time.Now().Add(Backoff(d.AttemptCount))))
+		}
+	}()
 	if w.st.OptedOut(ctx, d.Channel, d.Address) {
-		_ = w.st.MarkSkipped(ctx, d, "opted_out")
+		logMark(log, "skipped", w.st.MarkSkipped(ctx, d, "opted_out"))
 		log.Info("dilewati: opt-out")
-		return
-	}
-	// klaim kedaluwarsa setelah kirim sukses tapi sebelum tercatat: jangan kirim ulang
-	if d.ProviderMessageID != "" {
-		_ = w.st.MarkSent(ctx, d, d.ProviderMessageID)
 		return
 	}
 	timeout := 30 * time.Second
 	if err := w.attachFiles(ctx, d); err != nil {
-		log.Error("gagal membaca lampiran", "err", err)
-		_ = w.st.MarkRetry(ctx, d, "gagal membaca lampiran: "+err.Error(), time.Now().Add(Backoff(d.AttemptCount)))
+		msg := "gagal membaca lampiran: " + err.Error()
+		// file hilang tidak akan muncul sendiri; kegagalan lain dibatasi MAX_ATTEMPTS seperti kiriman biasa
+		if errors.Is(err, fs.ErrNotExist) || d.AttemptCount >= w.cfg.MaxAttempts {
+			log.Error("lampiran tidak bisa disiapkan, delivery gagal", "err", err)
+			logMark(log, "failed", w.st.MarkFailed(ctx, d, msg))
+			return
+		}
+		log.Error("gagal membaca lampiran, dijadwalkan ulang", "err", err)
+		logMark(log, "retry", w.st.MarkRetry(ctx, d, msg, time.Now().Add(Backoff(d.AttemptCount))))
 		return
 	} else if len(d.Files) > 0 {
 		timeout = SendTimeout(d.Files)
-		_ = w.st.ExtendLock(ctx, d.ID, timeout+time.Minute) // klaim jangan kedaluwarsa saat file besar masih dikirim
-	}
-	sc, cancel := context.WithTimeout(ctx, timeout)
-	pid, err := s.Send(sc, d)
-	cancel()
-	if err == nil {
-		if err := w.st.MarkSent(ctx, d, pid); err != nil {
-			log.Error("gagal mencatat sent", "err", err)
+		// klaim jangan kedaluwarsa saat file besar masih dikirim (bila gagal, worker lain bisa mengirim ulang)
+		if err := w.st.ExtendLock(ctx, d.ID, timeout+time.Minute); err != nil {
+			log.Warn("gagal memperpanjang klaim delivery", "err", err)
 		}
+	}
+	// Shutdown tidak langsung memotong kiriman (WA multi-bagian bisa terkirim setengah):
+	// kiriman diberi w.grace untuk selesai, baru dihentikan.
+	sc, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(w.grace):
+			cancel()
+		case <-sc.Done():
+		}
+	})
+	pid, err := s.Send(sc, d)
+	stop()
+	cancel()
+	// Hasil kirim wajib tercatat walau ctx sudah dibatalkan (shutdown): kalau tidak, delivery
+	// tertahan di 'sending', diklaim ulang setelah lock kedaluwarsa, dan pesan terkirim dua kali.
+	ctx = context.WithoutCancel(ctx)
+	if err == nil {
+		w.markSent(ctx, log, d, pid)
 		w.st.AddEvent(ctx, d.ID, "sent", pid)
 		log.Info("terkirim", "provider_id", pid)
 		return
@@ -212,20 +311,39 @@ func (w *Worker) process(ctx context.Context, s provider.Sender, d *store.Delive
 	w.st.AddEvent(ctx, d.ID, "error", err.Error())
 	if perm && se.Bounce {
 		// alamat ditolak server penerima (mis. 550 5.1.1): hard bounce, alamat otomatis opt-out
-		if err := w.st.MarkBounced(ctx, d, err.Error()); err != nil {
-			log.Error("gagal mencatat bounce", "err", err)
-		}
+		logMark(log, "bounced", w.st.MarkBounced(ctx, d, err.Error()))
 		w.st.Audit(ctx, "system", "system", "optout.bounce", validate.Mask(d.Address), map[string]string{"delivery_id": d.ID, "error": err.Error()}, "")
 		log.Warn("hard bounce, alamat di-opt-out", "err", err)
 		return
 	}
 	if perm || d.AttemptCount >= w.cfg.MaxAttempts {
-		_ = w.st.MarkFailed(ctx, d, err.Error())
+		logMark(log, "failed", w.st.MarkFailed(ctx, d, err.Error()))
 		log.Warn("gagal", "permanent", perm, "err", err)
 		return
 	}
-	_ = w.st.MarkRetry(ctx, d, err.Error(), time.Now().Add(Backoff(d.AttemptCount)))
+	logMark(log, "retry", w.st.MarkRetry(ctx, d, err.Error(), time.Now().Add(Backoff(d.AttemptCount))))
 	log.Warn("gagal sementara, dijadwalkan ulang", "err", err)
+}
+
+// logMark mencatat ke log bila status delivery gagal disimpan. Delivery tetap 'sending' dan
+// diambil ulang setelah klaim kedaluwarsa; tanpa log ini penyebabnya tidak terlihat.
+func logMark(log *slog.Logger, status string, err error) {
+	if err != nil {
+		log.Error("gagal mencatat status delivery", "status", status, "err", err)
+	}
+}
+
+// markSent mencatat pengiriman sukses, dicoba ulang beberapa kali (mis. SQLITE_BUSY): pesan sudah
+// sampai ke provider, jadi gagal mencatat berarti pesan akan dikirim ulang setelah klaim kedaluwarsa.
+func (w *Worker) markSent(ctx context.Context, log *slog.Logger, d *store.Delivery, pid string) {
+	var err error
+	for i := 0; i < 3; i++ {
+		if err = w.st.MarkSent(ctx, d, pid); err == nil {
+			return
+		}
+		time.Sleep(time.Duration(i+1) * 500 * time.Millisecond)
+	}
+	log.Error("gagal mencatat sent; pesan bisa terkirim ulang setelah klaim kedaluwarsa", "provider_id", pid, "err", err)
 }
 
 // attachFiles memuat lampiran broadcast ke delivery beserta cara mengakses isinya.
@@ -233,6 +351,13 @@ func (w *Worker) attachFiles(ctx context.Context, d *store.Delivery) error {
 	files, err := w.st.MessageFiles(ctx, d.MessageID)
 	if err != nil || len(files) == 0 {
 		return err
+	}
+	// isi file harus ada di disk (producer dan worker berbagi volume data); bila hilang,
+	// gagal di sini daripada provider mencoba ulang kiriman yang pasti gagal
+	for i := range files {
+		if _, err := os.Stat(w.st.BlobPath(&files[i])); err != nil {
+			return fmt.Errorf("%s: %w", files[i].Name, err)
+		}
 	}
 	d.Files = files
 	d.FilePath = func(f store.File) string { return w.st.BlobPath(&f) }
@@ -259,7 +384,13 @@ func (w *Worker) attachFiles(ctx context.Context, d *store.Delivery) error {
 			return provider.SignFileURL(w.cfg.FileBaseURL, w.cfg.SessionSecret, f.ID, exp)
 		}
 	}
-	d.OnPart = func(n int) { _ = w.st.SetPartsSent(ctx, d.ID, n) }
+	// tetap dicatat walau shutdown: bagian yang sudah terkirim tidak boleh dikirim ulang saat retry
+	pctx := context.WithoutCancel(ctx)
+	d.OnPart = func(n int) {
+		if err := w.st.SetPartsSent(pctx, d.ID, n); err != nil {
+			w.log.Error("gagal mencatat bagian terkirim", "delivery", d.ID, "parts", n, "err", err)
+		}
+	}
 	return nil
 }
 
@@ -272,9 +403,17 @@ func SendTimeout(files []store.File) time.Duration {
 	return 60*time.Second + time.Duration(total/(128<<10))*time.Second
 }
 
-// Backoff eksponensial: 30s, 1m, 2m, 4m, ... (+ jitter hingga 10%).
+// maxBackoff: jeda retry terpanjang.
+const maxBackoff = 6 * time.Hour
+
+// Backoff eksponensial: 30s, 1m, 2m, 4m, ... sampai maxBackoff (+ jitter hingga 10%).
+// Dibatasi maxBackoff; shift dihentikan sebelum overflow int64 (yang membuat rand.Int63n panic).
 func Backoff(attempt int) time.Duration {
-	d := 30 * time.Second << max(0, attempt-1)
+	d := 30 * time.Second
+	for i := 1; i < attempt && d < maxBackoff; i++ {
+		d *= 2
+	}
+	d = min(d, maxBackoff)
 	return d + time.Duration(rand.Int63n(int64(d)/10+1))
 }
 

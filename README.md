@@ -292,6 +292,7 @@ Lihat `.env.example`. Variabel lampiran dan retensi ada di bagian [Lampiran file
 | `ADMIN_USER` / `ADMIN_PASS` | `admin` / `admin` | login UI |
 | `SESSION_SECRET`, `UNSUBSCRIBE_SECRET`, `APIKEY_SECRET` | dev value | **wajib diganti** di produksi |
 | `MAX_ATTEMPTS` | `5` | percobaan maksimum per delivery |
+| `SHUTDOWN_GRACE_SEC` | `8` (compose: `60`) | waktu kiriman yang sedang berjalan untuk selesai saat worker dihentikan; harus di bawah `stop_grace_period` container |
 | `MAX_RECIPIENTS` | `10000` | penerima per broadcast |
 | `API_RATE_LIMIT` | `200` | request/detik per pemanggil |
 | `AUDIT_TTL_DAYS` | `90` | umur audit log (`0` = selamanya) |
