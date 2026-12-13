@@ -55,10 +55,14 @@ services:
     build: .
     command: ["worker"]
     env_file: .env
+    # kiriman yang sedang berjalan (mis. lampiran besar) diberi SHUTDOWN_GRACE_SEC untuk selesai;
+    # stop_grace_period harus lebih lama agar Docker tidak SIGKILL sebelum worker selesai mencatat
+    stop_grace_period: 75s
     environment:
       TZ: Asia/Jakarta
       WAHA_URL: http://waha:3000
       FILE_BASE_URL: http://producer:8080
+      SHUTDOWN_GRACE_SEC: 60
     volumes: ["sender-data:/data"]
     restart: always
     networks: [main-network]

@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -163,5 +165,34 @@ func TestAckGroupMessageIDs(t *testing.T) {
 	}
 	if ackShortID("wamid_ABC") != "ABC" || ackShortID("true_628111@c.us_ABC") != "ABC" {
 		t.Fatal("ackShortID")
+	}
+}
+
+// SentBySession dipanggil worker WA di setiap putaran: harus memakai index, bukan memindai semua delivery.
+func TestSentBySessionUsesIndex(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	rows, err := st.DB.Query(`EXPLAIN QUERY PLAN SELECT session, COUNT(*) FROM deliveries WHERE channel=? AND sent_at>=? GROUP BY session`, "wa", Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		cols, _ := rows.Columns()
+		vals := make([]any, len(cols))
+		for i := range vals {
+			vals[i] = new(any)
+		}
+		if err := rows.Scan(vals...); err != nil {
+			t.Fatal(err)
+		}
+		plan += fmt.Sprint(*vals[len(vals)-1].(*any)) + "\n"
+	}
+	if !strings.Contains(plan, "idx_deliveries_sent") {
+		t.Fatalf("query harus memakai idx_deliveries_sent, plan:\n%s", plan)
 	}
 }
