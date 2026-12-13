@@ -54,7 +54,7 @@ func (w *Worker) WAStatus() string { return w.waStatus.Load().(string) }
 // Run memulai semua worker dan blok sampai ctx selesai.
 func (w *Worker) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	start := func(name string, f func()) { wg.Add(1); go func() { defer wg.Done(); w.supervise(ctx, name, f) }() }
+	start := func(name string, f func()) { wg.Go(func() { w.supervise(ctx, name, f) }) }
 
 	start("watch-session", func() { w.watchSession(ctx) })
 	start("wa", func() {
@@ -337,7 +337,7 @@ func logMark(log *slog.Logger, status string, err error) {
 // sampai ke provider, jadi gagal mencatat berarti pesan akan dikirim ulang setelah klaim kedaluwarsa.
 func (w *Worker) markSent(ctx context.Context, log *slog.Logger, d *store.Delivery, pid string) {
 	var err error
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err = w.st.MarkSent(ctx, d, pid); err == nil {
 			return
 		}

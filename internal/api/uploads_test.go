@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,9 +72,7 @@ func TestResumableUpload(t *testing.T) {
 	}
 	patch := func(id string, at int, b []byte, hdr map[string]string) (int, map[string]any) {
 		h := map[string]string{"Upload-Offset": strconv.Itoa(at)}
-		for k, v := range hdr {
-			h[k] = v
-		}
+		maps.Copy(h, hdr)
 		return req2(t, srv, key, "PATCH", "/api/v1/uploads/"+id, b, h)
 	}
 

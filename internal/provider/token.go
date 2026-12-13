@@ -20,17 +20,17 @@ func SignToken(secret, channel, address string) string {
 }
 
 func VerifyToken(secret, tok string) (channel, address string, ok bool) {
-	i := strings.LastIndex(tok, ".")
-	if i < 0 {
+	payload, sig, found := strings.CutLast(tok, ".")
+	if !found {
 		return
 	}
 	m := hmac.New(sha256.New, []byte(secret))
-	m.Write([]byte(tok[:i]))
+	m.Write([]byte(payload))
 	want := base64.RawURLEncoding.EncodeToString(m.Sum(nil))
-	if !hmac.Equal([]byte(want), []byte(tok[i+1:])) {
+	if !hmac.Equal([]byte(want), []byte(sig)) {
 		return
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(tok[:i])
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
 		return
 	}

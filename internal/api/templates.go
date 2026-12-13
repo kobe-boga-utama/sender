@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -219,9 +220,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	c, tplID, errs := s.resolveContent(r.Context(), contentReq{in.TemplateID, in.Subject, in.Body, in.Format, in.WABody}, ch["wa"], ch["email"])
 	vars := map[string]string{"nama": in.Recipient.Name, "name": in.Recipient.Name}
-	for k, v := range in.Recipient.Vars {
-		vars[k] = v
-	}
+	maps.Copy(vars, in.Recipient.Vars)
 	var mentions []string
 	var gname string
 	if ch["wa"] && (in.Recipient.Group != "" || len(in.Recipient.Mentions) > 0) {

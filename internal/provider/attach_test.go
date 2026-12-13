@@ -54,7 +54,7 @@ func TestEmailWithAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	bw.Flush()
-	for _, l := range strings.Split(buf.String(), "\r\n") {
+	for l := range strings.SplitSeq(buf.String(), "\r\n") {
 		if len(l) > 998 {
 			t.Fatal("baris melebihi 998 karakter")
 		}

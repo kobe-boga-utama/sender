@@ -635,8 +635,8 @@ func ackShortID(providerID string) string {
 	if strings.Contains(providerID, "@") {
 		return providerID // bentuk tak dikenal yang memuat JID: jangan tebak dari segmen terakhir
 	}
-	if i := strings.LastIndex(providerID, "_"); i >= 0 {
-		return providerID[i+1:]
+	if _, last, ok := strings.CutLast(providerID, "_"); ok {
+		return last
 	}
 	return providerID
 }
@@ -1001,7 +1001,7 @@ func (s *Store) QueueDashboard(ctx context.Context) (*QueueDashboard, error) {
 
 	// throughput per jam
 	start := time.Now().UTC().Truncate(time.Hour).Add(-23 * time.Hour)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		h := start.Add(time.Duration(i) * time.Hour).Format("2006-01-02T15")
 		d.Hourly = append(d.Hourly, HourBucket{Hour: h})
 	}

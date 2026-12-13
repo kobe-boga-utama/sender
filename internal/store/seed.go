@@ -69,7 +69,7 @@ func (s *Store) SeedDemo(ctx context.Context, now time.Time, loc *time.Location)
 	defer insD.Close()
 
 	base := now.UTC().Truncate(time.Hour).Add(-23 * time.Hour)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		start := base.Add(time.Duration(i) * time.Hour)
 		h := start.In(loc).Hour()
 		// kurva beban: puncak sekitar jam 10 dan 15, sepi di malam hari
@@ -89,7 +89,7 @@ func (s *Store) SeedDemo(ctx context.Context, now time.Time, loc *time.Location)
 				return
 			}
 			messages++
-			for i := 0; i < n; i++ {
+			for i := range n {
 				t := start.Add(time.Duration(rng.Int63n(int64(time.Hour))))
 				if t.After(now) {
 					t = now.Add(-time.Second)

@@ -136,7 +136,7 @@ func loadDotEnv(path string) {
 	if err != nil {
 		return
 	}
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		l = strings.TrimSpace(l)
 		if k, v, ok := strings.Cut(l, "="); ok && l[0] != '#' {
 			k = strings.TrimSpace(k)

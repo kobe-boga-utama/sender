@@ -126,7 +126,7 @@ func TestBounce(t *testing.T) {
 	newMsg(t, st, "m2", "", Delivery{ID: "e3", Channel: "email", Address: "salah@contoh.id"})
 
 	byAddr := map[string]*Delivery{}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		x, _ := st.Claim(ctx, "email", time.Minute, nil)
 		if x == nil || x.MessageID != "m1" {
 			t.Fatalf("claim %d: %+v", i, x)
@@ -191,7 +191,7 @@ func TestBounce(t *testing.T) {
 	// alamat dengan >1 email terkirim dalam 30 hari dan tanpa Message-ID: ambigu → hanya opt-out
 	newMsg(t, st, "m3", "", Delivery{ID: "e4", Channel: "email", Address: "dua@contoh.id"})
 	newMsg(t, st, "m4", "", Delivery{ID: "e5", Channel: "email", Address: "dua@contoh.id"})
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		x, _ := st.Claim(ctx, "email", time.Minute, nil)
 		if x == nil || x.Address != "dua@contoh.id" {
 			t.Fatalf("claim dua %d: %+v", i, x)

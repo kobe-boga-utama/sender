@@ -101,7 +101,7 @@ func ParseDSN(raw []byte) ([]DSNBounce, error) {
 func splitBlocks(b []byte) [][]byte {
 	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	var out [][]byte
-	for _, part := range bytes.Split(b, []byte("\n\n")) {
+	for part := range bytes.SplitSeq(b, []byte("\n\n")) {
 		if p := bytes.TrimSpace(part); len(p) > 0 {
 			out = append(out, bytes.ReplaceAll(p, []byte("\n"), []byte("\r\n")))
 		}
