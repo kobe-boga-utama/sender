@@ -7,7 +7,7 @@ const { chromium } = require('playwright-core')
 const [url, user, pass, tab = 'Layanan', out = 'shot.png'] = process.argv.slice(2)
 const b = await chromium.launch()
 const p = await b.newPage({ viewport: { width: 1100, height: 1000 } })
-await p.goto(url)
+await p.goto(url.replace(/\/$/, '') + '/#/login') // "/" sekarang halaman depan publik
 await p.fill('input:not([type=password])', user)
 await p.fill('input[type=password]', pass)
 await p.keyboard.press('Enter')
