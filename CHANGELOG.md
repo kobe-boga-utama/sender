@@ -6,6 +6,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+Cloudflare Tunnel, pembatas percobaan login, stack dev dengan hot reload, pemilih jadwal kirim, serta worker yang
+lebih tahan banting saat shutdown dan error.
+
 ### Ditambahkan
 
 - **Cloudflare Tunnel**: stack dev punya profil `dev-tunnel` (tunnel bertoken, `DEV_PUBLIC_URL`) dan `quick-tunnel`
@@ -16,6 +21,18 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
   Port itu hanya menerima koneksi dari network internal `sender-tunnel` (`TUNNEL_SUBNET`, alias `nginx-tunnel`),
   yang ditambahkan lewat `docker-compose.override.yml`; kontainer lain di `main-network` mendapat `403`.
   `docker-compose.yml` tidak membuat network baru, jadi server tanpa override tidak berubah.
+- **Stack dev di kontainer** (`docker-compose.dev.yml`, `make dev`): producer/worker dibangun ulang otomatis (air),
+  UI lewat Vite HMR di `:5173`; database, port, dan sesi WhatsApp terpisah sehingga bisa jalan bersama produksi.
+- **Pemilih tanggal-jam** untuk "Waktu kirim" (kalender, jam/menit kelipatan 5, pilihan cepat); waktu yang sudah
+  lewat tidak bisa dipilih.
+- Kontak terpilih (tag atau dari halaman Kontak) langsung ditulis ke kotak penerima sehingga terlihat dan bisa
+  diedit; alamat opt-out tidak dimasukkan. `GET /api/v1/contacts` menerima `?ids=a,b`.
+- Audit log: paginasi bernomor; halaman, filter, dan kata kunci tersimpan di URL. Filter aksi dan sumber memakai
+  dropdown.
+- `SHUTDOWN_GRACE_SEC` (default 8, `docker-compose.yml` 60 dengan `stop_grace_period: 75s`): masa tenggang bagi
+  kiriman yang sedang berjalan saat worker dihentikan.
+- Migrasi `0015_deliveries_sent`: index `deliveries (channel, sent_at)` untuk hitungan batas harian WA, yang
+  sebelumnya memindai semua delivery WA di setiap putaran worker.
 
 ### Keamanan
 
@@ -31,6 +48,25 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 - `make dev-down` dan `make docker-down` menghentikan service dari semua profil, jadi network bisa dihapus walau
   `COMPOSE_PROFILES` sudah diganti.
+- Semua `<select>` bawaan browser di UI diganti komponen `SelectMenu`.
+- Kode Go dimodernisasi sesuai saran gopls (`range` over int, `SplitSeq`, `maps.Copy`, `errors.AsType`,
+  `strings.CutLast`, `WaitGroup.Go`); tanpa perubahan perilaku.
+
+### Diperbaiki
+
+- Worker: pesan yang sudah diterima provider tetap tercatat `sent` walau worker dihentikan tepat setelahnya
+  (sebelumnya tertahan di `sending` lalu **dikirim ulang** setelah klaim kedaluwarsa); pencatatan dicoba ulang 3x.
+- Worker: shutdown tidak lagi langsung memotong kiriman yang sedang berjalan (mis. WA multi-bagian); setelah masa
+  tenggang habis, delivery kembali ke antrean.
+- Worker: panic di provider hanya menggagalkan delivery itu, tidak mematikan service; goroutine worker yang panic
+  dijalankan ulang.
+- Worker: gagal menyiapkan lampiran tunduk pada `MAX_ATTEMPTS` (sebelumnya bisa dicoba ulang tanpa batas); file
+  lampiran yang hilang di disk langsung `failed` tanpa memanggil provider.
+- Worker: jeda retry dibatasi 6 jam (sebelumnya bisa overflow dan memicu panic pada percobaan ke-sekian).
+- Worker: error database saat mencatat status delivery dan saat menghitung batas harian WA kini tercatat di log;
+  status sesi WAHA diperiksa paralel.
+- UI: `svelte.config.js` tanpa `vitePreprocess` agar bisa dimuat ekstensi Svelte VS Code; nilai awal prop dibaca
+  lewat `untrack`.
 
 ## [1.1.0] - 2026-12-12
 
@@ -132,6 +168,7 @@ Rilis publik pertama Sender: layanan broadcast notifikasi WhatsApp & Email self-
 - WhatsApp dikirim lewat WAHA, API WhatsApp tidak resmi. Lihat peringatan di [README](https://github.com/kobe-boga-utama/sender/blob/main/README.md).
 - Belum dicakup: kontak/tag/impor CSV, `callback_url`, penanganan bounce email, audit log.
 
-[Unreleased]: https://github.com/kobe-boga-utama/sender/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/kobe-boga-utama/sender/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/kobe-boga-utama/sender/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/kobe-boga-utama/sender/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/kobe-boga-utama/sender/releases/tag/v1.0.0
