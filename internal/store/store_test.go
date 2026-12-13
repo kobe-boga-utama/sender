@@ -192,7 +192,21 @@ func TestSentBySessionUsesIndex(t *testing.T) {
 		}
 		plan += fmt.Sprint(*vals[len(vals)-1].(*any)) + "\n"
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(plan, "idx_deliveries_sent") {
 		t.Fatalf("query harus memakai idx_deliveries_sent, plan:\n%s", plan)
+	}
+}
+
+func TestAckShortID(t *testing.T) {
+	for in, want := range map[string]string{
+		"wamid_ABC": "ABC", "true_628111@c.us_ABC": "ABC", "a_b_c": "c",
+		"ABC": "ABC", "x@c.us": "x@c.us", "akhir_": "",
+	} {
+		if got := ackShortID(in); got != want {
+			t.Errorf("ackShortID(%q) = %q, mau %q", in, got, want)
+		}
 	}
 }

@@ -56,3 +56,18 @@ func TestApplyMentions(t *testing.T) {
 		t.Errorf("nil: %q", got)
 	}
 }
+
+func TestMentionText(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"628111@c.us"}, "@628111"},
+		{[]string{"628111@c.us", "628222@s.whatsapp.net", "628333"}, "@628111 @628222 @628333"},
+	} {
+		if got := MentionText(c.in); got != c.want {
+			t.Errorf("MentionText(%q) = %q, mau %q", c.in, got, c.want)
+		}
+	}
+}
