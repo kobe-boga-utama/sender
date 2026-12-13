@@ -116,7 +116,7 @@ func (s *Server) withOptOut(ctx context.Context, cs []*store.Contact) {
 
 func splitList(v string) []string {
 	var out []string
-	for _, x := range strings.Split(v, ",") {
+	for x := range strings.SplitSeq(v, ",") {
 		if x = strings.TrimSpace(x); x != "" {
 			out = append(out, x)
 		}
@@ -305,8 +305,7 @@ func (s *Server) importContacts(w http.ResponseWriter, r *http.Request, c caller
 	// (baris terakhir yang terpotong bisa tersimpan sebagai kontak dengan nomor salah).
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	tooBig := func(err error) bool {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeErr(w, 413, "file CSV terlalu besar", map[string]int64{"max_bytes": maxImportBytes})
 			return true
 		}
@@ -406,8 +405,7 @@ func (s *Server) parseContactsCSV(raw []byte, extraTags []string) ([]store.Impor
 			break
 		}
 		if err != nil {
-			var pe *csv.ParseError
-			if errors.As(err, &pe) {
+			if pe, ok := errors.AsType[*csv.ParseError](err); ok {
 				return nil, nil, fmt.Errorf("CSV rusak di baris %d: %v", pe.Line, pe.Err)
 			}
 			return nil, nil, err

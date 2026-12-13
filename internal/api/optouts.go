@@ -14,8 +14,6 @@ import (
 	"sender/internal/validate"
 )
 
-var optOutReasons = []string{store.OptOutUnsubscribe, store.OptOutStop, store.OptOutBounce, store.OptOutManual}
-
 // normalizeAddress: alamat per kanal (nomor E.164 tanpa '+', email huruf kecil).
 func (s *Server) normalizeAddress(channel, addr string) (string, bool) {
 	switch channel {

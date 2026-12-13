@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -155,9 +156,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, c caller)
 
 	for i, rc := range req.Recipients {
 		vars := map[string]string{"nama": rc.Name, "name": rc.Name}
-		for k, v := range rc.Vars {
-			vars[k] = v
-		}
+		maps.Copy(vars, rc.Vars)
 		for _, ch := range []string{"wa", "email"} {
 			if !chSet[ch] {
 				continue
@@ -316,7 +315,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, _ caller) 
 		f.Offset = n
 	}
 	var errs []fieldErr
-	for _, st := range strings.Split(q.Get("status"), ",") {
+	for st := range strings.SplitSeq(q.Get("status"), ",") {
 		if st = strings.TrimSpace(st); st == "" {
 			continue
 		}

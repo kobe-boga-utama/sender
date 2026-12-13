@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -207,9 +208,7 @@ func waVars(vars map[string]string, mentions []string, name string) map[string]s
 		return vars
 	}
 	out := make(map[string]string, len(vars)+1)
-	for k, v := range vars {
-		out[k] = v
-	}
+	maps.Copy(out, vars)
 	if fillName {
 		out["nama"], out["name"] = name, name
 	}

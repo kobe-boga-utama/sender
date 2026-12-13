@@ -88,7 +88,7 @@ func TestListFilterAndPurge(t *testing.T) {
 func TestNewIDIsUUIDv4(t *testing.T) {
 	re := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	seen := map[string]bool{}
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		id := NewID()
 		if !re.MatchString(id) || seen[id] {
 			t.Fatalf("bukan UUID v4 unik: %q", id)

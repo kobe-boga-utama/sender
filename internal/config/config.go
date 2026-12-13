@@ -172,7 +172,7 @@ func envInt(k string, d int) int {
 // splitList: "a, b,,c" -> [a b c]
 func splitList(v string) []string {
 	var out []string
-	for _, p := range strings.Split(v, ",") {
+	for p := range strings.SplitSeq(v, ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}

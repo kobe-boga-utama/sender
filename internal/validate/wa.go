@@ -65,7 +65,8 @@ func MentionText(jids []string) string {
 		if i > 0 {
 			b.WriteByte(' ')
 		}
-		b.WriteString("@" + JIDUser(j))
+		b.WriteByte('@')
+		b.WriteString(JIDUser(j))
 	}
 	return b.String()
 }

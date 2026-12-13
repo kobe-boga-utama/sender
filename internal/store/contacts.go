@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -370,9 +371,7 @@ func (s *Store) ImportContacts(ctx context.Context, rows []ImportRow, by string)
 		} else {
 			merged := map[string]string{}
 			_ = json.Unmarshal([]byte(old), &merged)
-			for k, v := range r.Vars {
-				merged[k] = v
-			}
+			maps.Copy(merged, r.Vars)
 			if _, err := tx.ExecContext(ctx, `UPDATE contacts SET name=CASE WHEN ?<>'' THEN ? ELSE name END,
 				phone=CASE WHEN ?<>'' THEN ? ELSE phone END, email=CASE WHEN ?<>'' THEN ? ELSE email END, vars=?, updated_at=? WHERE id=?`,
 				r.Name, r.Name, r.Phone, r.Phone, r.Email, r.Email, varsJSON(merged), now, id); err != nil {

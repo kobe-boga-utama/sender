@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -319,9 +320,7 @@ func TestBackoff(t *testing.T) {
 
 func TestProviderPanicIsRecovered(t *testing.T) {
 	wa := &fakeSender{send: func(context.Context, *store.Delivery) (string, error) {
-		var m map[string]int
-		m["x"]++ // panic: assignment to entry in nil map
-		return "", nil
+		panic("assignment to entry in nil map") // tiru bug provider
 	}}
 	cfg := testCfg()
 	w, st, logs := newTestWorker(t, cfg, wa, nil)
@@ -386,14 +385,7 @@ func TestWorkingSessions(t *testing.T) {
 	w, st, _ := newTestWorker(t, cfg, nil, nil)
 	w.sessions = map[string]string{"default": "WORKING", "sales": "WORKING", "hr": "SCAN_QR_CODE"}
 
-	has := func(got []string, n string) bool {
-		for _, g := range got {
-			if g == n {
-				return true
-			}
-		}
-		return false
-	}
+	has := slices.Contains[[]string]
 	got := w.workingSessions(ctx)
 	if !has(got, "default") || !has(got, "") || !has(got, "sales") || has(got, "hr") {
 		t.Fatalf("awal: %v", got)

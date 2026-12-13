@@ -192,7 +192,7 @@ func (s *SMTP) dial(ctx context.Context) (*smtp.Client, error) {
 }
 
 func hasMech(list, m string) bool {
-	for _, x := range strings.Fields(list) {
+	for x := range strings.FieldsSeq(list) {
 		if strings.EqualFold(x, m) {
 			return true
 		}

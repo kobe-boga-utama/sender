@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +36,8 @@ func (s *Server) clientIP(r *http.Request) string {
 	// X-Forwarded-For: dari kanan, lewati hop yang juga proxy tepercaya; entri paling kiri bisa dipalsukan klien.
 	if v := r.Header.Get("X-Forwarded-For"); v != "" {
 		parts := strings.Split(v, ",")
-		for i := len(parts) - 1; i >= 0; i-- {
-			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+		for i, part := range slices.Backward(parts) {
+			ip := net.ParseIP(strings.TrimSpace(part))
 			if ip == nil {
 				break
 			}
