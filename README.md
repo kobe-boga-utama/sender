@@ -319,7 +319,7 @@ Lihat `.env.example`. Variabel lampiran dan retensi ada di bagian [Lampiran file
 | `WAHA_SESSION` | `default` | sesi WA bawaan |
 | `WA_MIN_DELAY_SEC` / `WA_MAX_DELAY_SEC` | `3` / `8` | jeda acak antar pesan WA |
 | `WA_DAILY_LIMIT` | `500` | batas WA per sesi per hari (bisa diubah dari UI, tersimpan di DB) |
-| `WA_GROUP_SYNC_MIN` | `5` | interval sync grup WA per sesi (menit), `0` = hanya manual |
+| `WA_GROUP_SYNC_MIN` | `30` | interval sync grup WA per sesi (menit), `0` = hanya manual |
 
 **Callback**
 
@@ -427,7 +427,7 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
 ```
 
 **Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali.
-Worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default 5, `0` = hanya manual).
+Worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default 30, `0` = hanya manual).
 Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. Bila WhatsApp menolak dengan `rate-overlimit` (429), sync manual
 maupun berkala untuk sesi itu ditunda 15 menit (berlipat dua bila masih ditolak, maks. 2 jam); sync manual selama
 jeda dibalas 429 dengan `Retry-After`. `mentions: ["all"]` memakai anggota dari cache ini.

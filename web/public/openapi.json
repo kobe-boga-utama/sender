@@ -1653,7 +1653,7 @@
         ],
         "operationId": "listWAGroups",
         "summary": "Daftar grup WhatsApp (cache)",
-        "description": "Dibaca dari cache SQLite, bukan langsung dari WAHA. Cache diperbarui worker tiap `WA_GROUP_SYNC_MIN` menit (default 5) untuk sesi yang WORKING, atau lewat `POST /api/v1/wa/groups/sync`.",
+        "description": "Dibaca dari cache SQLite, bukan langsung dari WAHA. Cache diperbarui worker tiap `WA_GROUP_SYNC_MIN` menit (default 30) untuk sesi yang WORKING, atau lewat `POST /api/v1/wa/groups/sync`.",
         "parameters": [
           {
             "name": "session",
