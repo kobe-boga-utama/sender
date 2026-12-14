@@ -428,7 +428,9 @@ curl -X POST $BASE/api/v1/messages -H "X-Api-Key: $KEY" -d '{
 
 **Cache grup per sesi.** Daftar grup (beserta anggota) disimpan di SQLite agar klien tidak memanggil WAHA setiap kali.
 Worker mengambil ulang grup setiap sesi yang WORKING tiap `WA_GROUP_SYNC_MIN` menit (default 5, `0` = hanya manual).
-Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. `mentions: ["all"]` memakai anggota dari cache ini.
+Bila sync gagal, cache lama tetap dipakai dan error-nya ditampilkan. Bila WhatsApp menolak dengan `rate-overlimit` (429), sync manual
+maupun berkala untuk sesi itu ditunda 15 menit (berlipat dua bila masih ditolak, maks. 2 jam); sync manual selama
+jeda dibalas 429 dengan `Retry-After`. `mentions: ["all"]` memakai anggota dari cache ini.
 
 | Endpoint | Keterangan |
 |---|---|

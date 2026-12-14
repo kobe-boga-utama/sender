@@ -95,6 +95,13 @@ func (s *Server) syncGroups(w http.ResponseWriter, r *http.Request, c caller) {
 	defer cancel()
 	n, err := provider.SyncGroups(ctx, s.groups, s.st, sess)
 	sync, _ := s.st.GroupSyncOf(r.Context(), sess)
+	if rl := (*provider.RateLimitError)(nil); errors.As(err, &rl) {
+		// cooldown tetap berlaku: mengulang saat dibatasi hanya memperpanjang blokir WhatsApp
+		s.log.Warn("sync grup manual ditunda: rate limit WhatsApp", "session", sess, "by", c.name, "until", rl.Until)
+		w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter().Seconds())+1))
+		writeErr(w, 429, rl.Error(), map[string]any{"sync": sync})
+		return
+	}
 	if err != nil {
 		// gagal tidak memakai jatah cooldown: pengguna boleh langsung mencoba lagi
 		s.mu.Lock()

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"sender/internal/store"
 	"sender/internal/validate"
@@ -24,12 +26,23 @@ type SessionLister interface {
 
 // SyncGroups mengambil grup sesi dari WhatsApp lalu mengganti cache di SQLite.
 // Bila gagal, cache lama dipertahankan dan error dicatat.
+// Sync manual dan berkala berbagi status rate limit per sesi, jadi saat WhatsApp menolak dengan
+// rate-overlimit tidak ada yang memanggil WAHA lagi sampai jeda habis.
 func SyncGroups(ctx context.Context, src GroupSource, st *store.Store, session string) (int, error) {
+	if err := groupLimit.check(session); err != nil {
+		return 0, err
+	}
 	gs, err := src.Groups(ctx, session)
 	if err != nil {
+		if IsRateLimit(err) {
+			rl := groupLimit.hit(session, err)
+			_ = st.RecordGroupSyncError(context.WithoutCancel(ctx), session, rl.Error())
+			return 0, rl
+		}
 		_ = st.RecordGroupSyncError(context.WithoutCancel(ctx), session, err.Error())
 		return 0, err
 	}
+	groupLimit.ok(session)
 	if len(gs) == 0 {
 		// sesi yang baru tersambung bisa membalas [] selagi data masih dimuat: jangan hapus cache yang ada
 		if old, err := st.ListGroups(ctx, session, ""); err == nil && len(old) > 0 {
@@ -42,6 +55,81 @@ func SyncGroups(ctx context.Context, src GroupSource, st *store.Store, session s
 		return 0, err
 	}
 	return len(gs), nil
+}
+
+// Jeda setelah WhatsApp membalas rate-overlimit: mulai groupBackoffMin, berlipat dua tiap kali
+// masih ditolak, maksimal groupBackoffMax. Kembali ke awal setelah sync berhasil.
+const (
+	groupBackoffMin = 15 * time.Minute
+	groupBackoffMax = 2 * time.Hour
+)
+
+// RateLimitError: sync grup ditunda karena WhatsApp membatasi permintaan info grup.
+type RateLimitError struct {
+	Until time.Time
+	Err   error
+	// Skipped: WAHA tidak dipanggil karena sesi masih dalam masa jeda.
+	Skipped bool
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("WhatsApp membatasi permintaan grup (rate-overlimit); sync ditunda sampai %s",
+		e.Until.Local().Format("15:04"))
+}
+
+func (e *RateLimitError) Unwrap() error { return e.Err }
+
+// RetryAfter: sisa waktu tunggu.
+func (e *RateLimitError) RetryAfter() time.Duration { return max(0, time.Until(e.Until)) }
+
+// IsRateLimit: error dari WhatsApp/WAHA karena permintaan terlalu sering. WAHA meneruskan
+// penolakan WhatsApp sebagai 500 berisi "status 429: rate-overlimit".
+func IsRateLimit(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rl *RateLimitError
+	if errors.As(err, &rl) {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "rate-overlimit") || strings.Contains(m, "status 429") || strings.HasPrefix(m, "waha 429")
+}
+
+type groupLimiter struct {
+	mu      sync.Mutex
+	until   map[string]time.Time
+	backoff map[string]time.Duration
+	last    map[string]error
+}
+
+var groupLimit = &groupLimiter{until: map[string]time.Time{}, backoff: map[string]time.Duration{}, last: map[string]error{}}
+
+func (l *groupLimiter) check(session string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if u := l.until[session]; time.Now().Before(u) {
+		return &RateLimitError{Until: u, Err: l.last[session], Skipped: true}
+	}
+	return nil
+}
+
+func (l *groupLimiter) hit(session string, err error) *RateLimitError {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	d := min(groupBackoffMax, max(groupBackoffMin, 2*l.backoff[session]))
+	l.backoff[session] = d
+	l.until[session] = time.Now().Add(d)
+	l.last[session] = err
+	return &RateLimitError{Until: l.until[session], Err: err}
+}
+
+func (l *groupLimiter) ok(session string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.until, session)
+	delete(l.backoff, session)
+	delete(l.last, session)
 }
 
 // Groups: GET /api/{session}/groups. Bentuk respons WAHA berbeda per engine (GOWS, NOWEB, WEBJS),

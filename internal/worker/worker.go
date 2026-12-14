@@ -491,9 +491,15 @@ func (w *Worker) groupSyncLoop(ctx context.Context) {
 			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			n, err := provider.SyncGroups(c, src, w.st, s.Name)
 			cancel()
-			if err != nil {
+			var rl *provider.RateLimitError
+			switch {
+			case errors.As(err, &rl) && rl.Skipped:
+				w.log.Debug("sync grup dilewati: masih jeda rate limit", "session", s.Name, "until", rl.Until)
+			case errors.As(err, &rl):
+				w.log.Warn("sync grup dibatasi WhatsApp, ditunda", "session", s.Name, "until", rl.Until, "err", rl.Err)
+			case err != nil:
 				w.log.Warn("sync grup gagal", "session", s.Name, "err", err)
-			} else {
+			default:
 				w.log.Debug("sync grup", "session", s.Name, "groups", n)
 			}
 		}
