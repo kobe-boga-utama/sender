@@ -115,7 +115,7 @@ func Load() Config {
 		ShutdownGrace: time.Duration(max(0, envInt("SHUTDOWN_GRACE_SEC", 8))) * time.Second,
 		MaxRecipient:  envInt("MAX_RECIPIENTS", 10000),
 		APIRateLimit:  envInt("API_RATE_LIMIT", 200),
-		WAGroupSync:   time.Duration(max(0, envInt("WA_GROUP_SYNC_MIN", 5))) * time.Minute,
+		WAGroupSync:   time.Duration(max(0, envInt("WA_GROUP_SYNC_MIN", 30))) * time.Minute,
 
 		FilesDir:         env("FILES_DIR", ""),
 		FileBaseURL:      env("FILE_BASE_URL", env("PUBLIC_URL", "http://localhost:8080")),

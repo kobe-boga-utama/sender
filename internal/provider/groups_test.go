@@ -3,11 +3,13 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sender/internal/config"
 	"sender/internal/store"
@@ -155,5 +157,65 @@ func TestSendTextToGroupWithMentions(t *testing.T) {
 	}
 	if r := (*got)[0]; r["chatId"] != "6281200000009@c.us" || r["mentions"] != nil {
 		t.Fatalf("payload nomor: %+v", r)
+	}
+}
+
+func TestSyncGroupsRateLimitBackoff(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, limited := 0, true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if limited {
+			http.Error(w, `{"statusCode":500,"exception":{"message":"2 UNKNOWN: info query returned status 429: rate-overlimit"}}`, 500)
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	w := NewWaha(config.Config{WahaURL: srv.URL})
+	const sess = "rl-test"
+	t.Cleanup(func() { groupLimit.ok(sess) })
+
+	_, err = SyncGroups(ctx, w, st, sess)
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.Skipped || calls != 1 {
+		t.Fatalf("429 pertama: err=%v calls=%d", err, calls)
+	}
+	if d := rl.RetryAfter(); d < groupBackoffMin-time.Minute || d > groupBackoffMin {
+		t.Fatalf("jeda %v, mau ~%v", d, groupBackoffMin)
+	}
+	// selama jeda WAHA tidak dipanggil lagi (manual maupun berkala)
+	limited = false
+	if _, err := SyncGroups(ctx, w, st, sess); !errors.As(err, &rl) || !rl.Skipped || calls != 1 {
+		t.Fatalf("saat jeda: err=%v calls=%d", err, calls)
+	}
+	if s, _ := st.GroupSyncOf(ctx, sess); s == nil || !strings.Contains(s.Error, "rate-overlimit") {
+		t.Fatalf("status sync: %+v", s)
+	}
+	// jeda berlipat bila masih ditolak setelah jeda habis
+	groupLimit.mu.Lock()
+	groupLimit.until[sess] = time.Now()
+	groupLimit.mu.Unlock()
+	limited = true
+	if _, err := SyncGroups(ctx, w, st, sess); !errors.As(err, &rl) || rl.RetryAfter() < 2*groupBackoffMin-time.Minute {
+		t.Fatalf("jeda kedua: %v", err)
+	}
+	// berhasil setelah jeda: status rate limit direset
+	groupLimit.mu.Lock()
+	groupLimit.until[sess] = time.Now()
+	groupLimit.mu.Unlock()
+	limited = false
+	if _, err := SyncGroups(ctx, w, st, sess); err != nil {
+		t.Fatalf("setelah jeda: %v", err)
+	}
+	if groupLimit.check(sess) != nil || groupLimit.backoff[sess] != 0 {
+		t.Fatal("status rate limit harus direset setelah berhasil")
+	}
+	if IsRateLimit(errors.New("waha 500: session not working")) {
+		t.Fatal("error biasa bukan rate limit")
 	}
 }

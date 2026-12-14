@@ -6,6 +6,17 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 
 ## [Unreleased]
 
+### Diubah
+
+- Default `WA_GROUP_SYNC_MIN` naik dari 5 menjadi 30 menit untuk mengurangi risiko `rate-overlimit` dari WhatsApp.
+  Instalasi yang sudah menyetel nilainya sendiri tidak terpengaruh.
+
+### Diperbaiki
+
+- Sync grup WA tidak lagi terus memanggil WAHA saat WhatsApp menolak dengan `rate-overlimit` (429): sync manual dan
+  berkala untuk sesi itu ditunda 15 menit (berlipat dua bila masih ditolak, maks. 2 jam) dan kembali normal setelah
+  berhasil. Sync manual selama jeda dibalas 429 dengan `Retry-After`, dan cooldown-nya tidak lagi dihapus.
+
 ## [1.2.0] - 2026-12-13
 
 Cloudflare Tunnel, pembatas percobaan login, stack dev dengan hot reload, pemilih jadwal kirim, serta worker yang
